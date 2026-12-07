@@ -1,0 +1,20 @@
+# Python 编译与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# 环境变量与本地运行数据（密文文件与 SQLite 数据库启动时自动生成）
+.env
+backend/data/*.db
+backend/data/*.enc
+backend/data/*.tmp
+
+# IDE 与操作系统临时文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
