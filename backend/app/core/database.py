@@ -212,6 +212,26 @@ def init_database_schema() -> None:
         None
     """
     if settings.DB_TYPE == "mysql":
+        if pymysql is None:
+            raise RuntimeError("当前配置使用 MySQL，但未安装 pymysql 依赖包。请执行: pip install pymysql")
+        # 启动时先连接 MySQL 服务，自动创建目标数据库（若尚不存在）
+        bootstrap_conn: Any = pymysql.connect(
+            host=settings.MYSQL_HOST,
+            port=settings.MYSQL_PORT,
+            user=settings.MYSQL_USER,
+            password=settings.MYSQL_PASSWORD,
+            charset="utf8mb4",
+            autocommit=True,
+        )
+        try:
+            with bootstrap_conn.cursor() as boot_cursor:
+                boot_cursor.execute(
+                    f"CREATE DATABASE IF NOT EXISTS `{settings.MYSQL_DATABASE}` "
+                    "DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_unicode_ci"
+                )
+        finally:
+            bootstrap_conn.close()
+
         # MySQL 表结构定义语句集合
         mysql_statements: List[str] = [
             """

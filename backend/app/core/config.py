@@ -9,11 +9,12 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-# 加载项目根目录或当前工作目录下的 .env 环境变量文件
-load_dotenv()
-
 # 项目后端根目录路径，用于定位数据文件与前端静态资源
 BASE_DIR: Path = Path(__file__).resolve().parent.parent.parent
+
+# 依次加载项目根目录与 backend 目录下的 .env 环境变量文件
+load_dotenv(BASE_DIR.parent / ".env")
+load_dotenv(BASE_DIR / ".env")
 
 # 前端静态资源目录路径
 FRONTEND_DIR: Path = BASE_DIR.parent / "frontend"
