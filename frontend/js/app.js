@@ -54,20 +54,37 @@ const App = {
     }
   },
 
-  /** 绑定登录表单、密码可见切换、演示账号快捷填充与角色切换事件 */
+  /** 绑定登录/注册切换、密码可见切换、卡号注册检测与两次密码校验事件 */
   bindLogin() {
     const cardInput = document.getElementById("login-card");
     const pwInput = document.getElementById("login-password");
     const togglePwBtn = document.getElementById("toggle-pw");
-    const switchRole = (role, autoFillCard = true) => {
-      document.querySelectorAll(".role-btn").forEach((b) => b.classList.toggle("active", b.dataset.role === role));
-      this.loginRole = role;
-      if (autoFillCard) cardInput.value = role === "admin" ? "admin001" : "622202000001";
-      cardInput.placeholder = role === "admin" ? "请输入管理员账号" : "请输入银行卡号";
+    const loginForm = document.getElementById("login-form");
+    const regForm = document.getElementById("register-form");
+    const heading = document.getElementById("auth-heading");
+    const subheading = document.getElementById("auth-subheading");
+
+    /** 切换右侧面板模式：customer / admin / register */
+    const switchMode = (mode, autoFillCard = true) => {
+      document.querySelectorAll(".role-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+      if (mode === "register") {
+        loginForm.classList.add("hidden");
+        regForm.classList.remove("hidden");
+        heading.textContent = "自助开户注册";
+        subheading.textContent = "输入新卡号检测可用性，验证两次密码即可立即开通网银";
+        return;
+      }
+      regForm.classList.add("hidden");
+      loginForm.classList.remove("hidden");
+      heading.textContent = "欢迎登录";
+      subheading.textContent = "请选择登录身份并输入您的银行卡号与密码";
+      this.loginRole = mode;
+      if (autoFillCard) cardInput.value = mode === "admin" ? "admin001" : "622202000001";
+      cardInput.placeholder = mode === "admin" ? "请输入管理员账号" : "请输入银行卡号";
     };
 
     document.querySelectorAll(".role-btn").forEach((btn) => {
-      btn.onclick = () => switchRole(btn.dataset.role, true);
+      btn.onclick = () => switchMode(btn.dataset.mode, true);
     });
 
     // 密码显示/隐藏切换
@@ -82,14 +99,15 @@ const App = {
     // 演示账号一键填充
     document.querySelectorAll(".demo-chip").forEach((chip) => {
       chip.onclick = () => {
-        switchRole(chip.dataset.fillRole, false);
+        switchMode(chip.dataset.fillRole, false);
         cardInput.value = chip.dataset.fillCard;
         pwInput.value = chip.dataset.fillPw;
         document.getElementById("login-error").textContent = "";
       };
     });
 
-    document.getElementById("login-form").onsubmit = async (e) => {
+    // 登录表单提交
+    loginForm.onsubmit = async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("login-error");
       errBox.textContent = "";
@@ -107,6 +125,107 @@ const App = {
       } catch (err) {
         // 显示密码错误剩余次数或冻结提示
         errBox.textContent = err.message;
+      }
+    };
+
+    // ==================== 新户注册表单逻辑 ====================
+    const regCard = document.getElementById("reg-card");
+    const regCardStatus = document.getElementById("reg-card-status");
+    const regPw = document.getElementById("reg-password");
+    const regConfirm = document.getElementById("reg-confirm");
+    const regPwStatus = document.getElementById("reg-pw-status");
+    const regError = document.getElementById("reg-error");
+    let cardAvailable = false;
+
+    /** 调用后端接口检测卡号是否已注册 */
+    const checkRegCard = async () => {
+      const card = regCard.value.trim();
+      regError.textContent = "";
+      if (card.length < 6) {
+        cardAvailable = false;
+        regCardStatus.className = "field-status bad";
+        regCardStatus.textContent = card ? "✘ 卡号长度不能少于 6 位" : "";
+        return false;
+      }
+      try {
+        const r = await apiRequest("/api/auth/check-card?card_number=" + encodeURIComponent(card));
+        cardAvailable = !r.registered;
+        regCardStatus.className = "field-status " + (cardAvailable ? "ok" : "bad");
+        regCardStatus.textContent = (cardAvailable ? "✔ " : "✘ ") + r.message;
+        return cardAvailable;
+      } catch (err) {
+        cardAvailable = false;
+        regCardStatus.className = "field-status bad";
+        regCardStatus.textContent = "✘ " + err.message;
+        return false;
+      }
+    };
+
+    /** 实时校验两次输入的密码是否一致 */
+    const checkRegPasswords = () => {
+      const p1 = regPw.value;
+      const p2 = regConfirm.value;
+      if (!p1 && !p2) { regPwStatus.textContent = ""; return false; }
+      if (p1.length < 6) {
+        regPwStatus.className = "field-status bad";
+        regPwStatus.textContent = "✘ 密码长度不能少于 6 位";
+        return false;
+      }
+      if (!p2) { regPwStatus.textContent = ""; return false; }
+      if (p1 !== p2) {
+        regPwStatus.className = "field-status bad";
+        regPwStatus.textContent = "✘ 两次输入的密码不一致";
+        return false;
+      }
+      regPwStatus.className = "field-status ok";
+      regPwStatus.textContent = "✔ 两次密码输入一致";
+      return true;
+    };
+
+    regCard.onblur = checkRegCard;
+    regPw.oninput = checkRegPasswords;
+    regConfirm.oninput = checkRegPasswords;
+
+    // 一键随机生成未注册的 12 位银行卡号
+    document.getElementById("reg-gen-card").onclick = async () => {
+      const randSuffix = String(Math.floor(100000 + Math.random() * 899999));
+      regCard.value = "622202" + randSuffix;
+      await checkRegCard();
+    };
+
+    // 提交注册
+    regForm.onsubmit = async (e) => {
+      e.preventDefault();
+      regError.textContent = "";
+      const isOkCard = await checkRegCard();
+      if (!isOkCard) {
+        regError.textContent = "该卡号已注册或格式不正确，请更换卡号后重试。";
+        return;
+      }
+      if (!checkRegPasswords()) {
+        regError.textContent = "两次输入的密码不一致或少于 6 位，请检查后重试。";
+        return;
+      }
+      try {
+        const r = await apiRequest("/api/auth/register", { method: "POST", body: {
+          card_number: regCard.value.trim(),
+          username: document.getElementById("reg-name").value.trim(),
+          phone: document.getElementById("reg-phone").value.trim(),
+          initial_balance: Number(document.getElementById("reg-balance").value || 0),
+          password: regPw.value,
+          confirm_password: regConfirm.value,
+        } });
+        showToast(r.message, "success");
+        const newCard = r.card_number;
+        regForm.reset();
+        regCardStatus.textContent = "";
+        regPwStatus.textContent = "";
+        // 注册成功后自动切回储户登录并填入新卡号
+        switchMode("customer", false);
+        cardInput.value = newCard;
+        pwInput.focus();
+      } catch (err) {
+        regError.textContent = err.message;
       }
     };
   },

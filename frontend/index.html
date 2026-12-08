@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>星辰网上银行仿真系统</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20261208" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261208-2" />
 </head>
 <body>
   <!-- ===================== 登录页（淡蓝现代分栏卡片设计） ===================== -->
@@ -72,52 +72,105 @@
         </ul>
       </div>
 
-      <!-- 右侧洁净登录表单区 -->
-      <form id="login-form" class="login-card" autocomplete="off">
+      <!-- 右侧洁净登录 / 注册表单区 -->
+      <div class="login-card">
         <div class="login-card-head">
-          <h2>欢迎登录</h2>
-          <p>请选择登录身份并输入您的银行卡号与密码</p>
+          <h2 id="auth-heading">欢迎登录</h2>
+          <p id="auth-subheading">请选择登录身份并输入您的银行卡号与密码</p>
         </div>
 
-        <div class="role-switch" role="tablist">
-          <button type="button" class="role-btn active" data-role="customer">储户登录</button>
-          <button type="button" class="role-btn" data-role="admin">管理员登录</button>
+        <div class="role-switch role-switch-3" role="tablist">
+          <button type="button" class="role-btn active" data-mode="customer">储户登录</button>
+          <button type="button" class="role-btn" data-mode="admin">管理员登录</button>
+          <button type="button" class="role-btn" data-mode="register">新户注册</button>
         </div>
 
-        <div class="field-group">
-          <label for="login-card">卡号 / 账号</label>
-          <div class="input-wrap">
-            <span class="input-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-            </span>
-            <input id="login-card" type="text" placeholder="请输入银行卡号" value="622202000001" required />
+        <!-- 登录表单 -->
+        <form id="login-form" autocomplete="off">
+          <div class="field-group">
+            <label for="login-card">卡号 / 账号</label>
+            <div class="input-wrap">
+              <span class="input-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+              </span>
+              <input id="login-card" type="text" placeholder="请输入银行卡号" value="622202000001" required />
+            </div>
           </div>
-        </div>
 
-        <div class="field-group">
-          <label for="login-password">登录密码</label>
-          <div class="input-wrap">
-            <span class="input-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            </span>
-            <input id="login-password" type="password" placeholder="请输入登录密码" required />
-            <button type="button" id="toggle-pw" class="pw-toggle" title="显示/隐藏密码" aria-label="显示或隐藏密码">👁</button>
+          <div class="field-group">
+            <label for="login-password">登录密码</label>
+            <div class="input-wrap">
+              <span class="input-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </span>
+              <input id="login-password" type="password" placeholder="请输入登录密码" required />
+              <button type="button" id="toggle-pw" class="pw-toggle" title="显示/隐藏密码" aria-label="显示或隐藏密码">👁</button>
+            </div>
           </div>
-        </div>
 
-        <div id="login-error" class="form-error"></div>
+          <div id="login-error" class="form-error"></div>
 
-        <button type="submit" class="btn btn-primary btn-block login-submit">安全登录</button>
+          <button type="submit" class="btn btn-primary btn-block login-submit">安全登录</button>
 
-        <div class="demo-box">
-          <div class="demo-title">快捷体验演示账号（点击自动填充）</div>
-          <div class="demo-chips">
-            <button type="button" class="demo-chip" data-fill-card="622202000001" data-fill-pw="123456" data-fill-role="customer">储户：622202000001 / 123456</button>
-            <button type="button" class="demo-chip" data-fill-card="admin001" data-fill-pw="admin123" data-fill-role="admin">管理员：admin001 / admin123</button>
+          <div class="demo-box">
+            <div class="demo-title">快捷体验演示账号（点击自动填充）</div>
+            <div class="demo-chips">
+              <button type="button" class="demo-chip" data-fill-card="622202000001" data-fill-pw="123456" data-fill-role="customer">储户：622202000001 / 123456</button>
+              <button type="button" class="demo-chip" data-fill-card="admin001" data-fill-pw="admin123" data-fill-role="admin">管理员：admin001 / admin123</button>
+            </div>
+            <p class="demo-note">共内置 120 名仿真储户（622202000001 ~ 622202000120），初始密码均为 123456</p>
           </div>
-          <p class="demo-note">共内置 120 名仿真储户（622202000001 ~ 622202000120），初始密码均为 123456</p>
-        </div>
-      </form>
+        </form>
+
+        <!-- 新户自助注册表单 -->
+        <form id="register-form" class="hidden" autocomplete="off">
+          <div class="field-group">
+            <div class="label-row">
+              <label for="reg-card">新银行卡号（至少 6 位）</label>
+              <button type="button" id="reg-gen-card" class="inline-link-btn">随机生成卡号</button>
+            </div>
+            <div class="input-wrap">
+              <span class="input-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+              </span>
+              <input id="reg-card" type="text" placeholder="如 622202000888" minlength="6" maxlength="32" required />
+            </div>
+            <div id="reg-card-status" class="field-status"></div>
+          </div>
+
+          <div class="reg-row-2">
+            <div class="field-group">
+              <label for="reg-name">储户姓名</label>
+              <input id="reg-name" type="text" placeholder="请输入真实姓名" maxlength="64" required />
+            </div>
+            <div class="field-group">
+              <label for="reg-balance">初始存款（元）</label>
+              <input id="reg-balance" type="number" min="0" step="0.01" value="10000" required />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="reg-phone">预留手机号（选填）</label>
+            <input id="reg-phone" type="text" placeholder="请输入 11 位手机号" maxlength="32" />
+          </div>
+
+          <div class="reg-row-2">
+            <div class="field-group">
+              <label for="reg-password">设置密码（至少 6 位）</label>
+              <input id="reg-password" type="password" placeholder="请输入密码" minlength="6" maxlength="64" required />
+            </div>
+            <div class="field-group">
+              <label for="reg-confirm">确认密码</label>
+              <input id="reg-confirm" type="password" placeholder="再次输入密码" minlength="6" maxlength="64" required />
+            </div>
+          </div>
+          <div id="reg-pw-status" class="field-status"></div>
+
+          <div id="reg-error" class="form-error"></div>
+
+          <button type="submit" id="reg-submit" class="btn btn-primary btn-block login-submit">立即开户注册</button>
+        </form>
+      </div>
     </div>
   </section>
 
@@ -160,10 +213,10 @@
   </div>
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/js/api.js?v=20261208"></script>
-  <script src="/static/js/chart.js?v=20261208"></script>
-  <script src="/static/js/customer.js?v=20261208"></script>
-  <script src="/static/js/admin.js?v=20261208"></script>
-  <script src="/static/js/app.js?v=20261208"></script>
+  <script src="/static/js/api.js?v=20261208-2"></script>
+  <script src="/static/js/chart.js?v=20261208-2"></script>
+  <script src="/static/js/customer.js?v=20261208-2"></script>
+  <script src="/static/js/admin.js?v=20261208-2"></script>
+  <script src="/static/js/app.js?v=20261208-2"></script>
 </body>
 </html>

@@ -221,6 +221,58 @@ class TestOnlineBankingIntegration(unittest.TestCase):
         fc = customer.get_forecast(days=14, method="linear", user=_auth_user(tok))
         self.assertEqual(len(fc["forecast"]), 14)
 
+    def test_05_self_service_register_and_check_card(self) -> None:
+        """验证网页端自助注册：检测卡号是否已注册、两次密码一致性校验及注册后立即登录。"""
+        # 已存在卡号应返回 registered=True
+        self.assertTrue(auth.check_card_registered("622202000001")["registered"])
+        new_card = "622202999001"
+        self.assertFalse(auth.check_card_registered(new_card)["registered"])
+
+        # 两次密码不一致必须报错 400
+        with self.assertRaises(HTTPException) as ctx:
+            auth.register_customer(
+                schemas.RegisterRequest(
+                    card_number=new_card,
+                    username="新储户",
+                    phone="13800138000",
+                    password="password1",
+                    confirm_password="password2",
+                    initial_balance=5000.0,
+                )
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        # 正常注册并同步写入数据库、密文文件与哈希索引
+        reg_res = auth.register_customer(
+            schemas.RegisterRequest(
+                card_number=new_card,
+                username="新储户",
+                phone="13800138000",
+                password="password1",
+                confirm_password="password1",
+                initial_balance=5000.0,
+            )
+        )
+        self.assertEqual(reg_res["card_number"], new_card)
+        self.assertTrue(auth.check_card_registered(new_card)["registered"])
+
+        # 重复注册同一卡号必须报错 409
+        with self.assertRaises(HTTPException) as ctx:
+            auth.register_customer(
+                schemas.RegisterRequest(
+                    card_number=new_card,
+                    username="重复储户",
+                    password="password1",
+                    confirm_password="password1",
+                )
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        # 注册后应可直接登录并查询到 5000 元初始余额
+        login_res = auth.login(schemas.LoginRequest(card_number=new_card, password="password1"))
+        acc = customer.get_account(_auth_user(login_res["access_token"]))
+        self.assertAlmostEqual(acc["balance"], 5000.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

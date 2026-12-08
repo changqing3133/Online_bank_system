@@ -204,6 +204,23 @@ body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; bac
   margin-bottom: 24px;
   border: 1px solid #e2ecf9;
 }
+.role-switch-3 { grid-template-columns: repeat(3, 1fr); }
+.label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.label-row label { margin-bottom: 0; }
+.inline-link-btn {
+  border: none;
+  background: none;
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.inline-link-btn:hover { text-decoration: underline; }
+.reg-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field-status { font-size: 12px; margin-top: 6px; min-height: 16px; }
+.field-status.ok { color: #16a34a; }
+.field-status.bad { color: #dc2626; }
 .role-btn {
   border: none;
   background: transparent;

@@ -8,7 +8,7 @@
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.algorithms.crypto_vault import credential_vault
 from app.core.config import settings
@@ -20,9 +20,15 @@ from app.core.security import (
     revoke_token,
     verify_password,
 )
-from app.schemas.models import ChangePasswordRequest, LoginRequest
+from app.schemas.models import ChangePasswordRequest, LoginRequest, RegisterRequest
 from app.services import seed_service
-from app.services.ledger import normalize_row, now_str, record_transaction, fetch_balance
+from app.services.ledger import (
+    fetch_balance,
+    normalize_row,
+    now_str,
+    record_transaction,
+    round_money,
+)
 
 # 认证模块路由实例，统一前缀 /api/auth
 router: APIRouter = APIRouter(prefix="/api/auth", tags=["认证与安全"])
@@ -209,3 +215,106 @@ def change_password(
         current_user["username"],
     )
     return {"message": "密码修改成功，请牢记新密码。"}
+
+
+@router.get("/check-card", summary="检测卡号是否已注册")
+def check_card_registered(
+    card_number: str = Query(..., min_length=4, max_length=32, description="待检测的银行卡号"),
+) -> Dict[str, Any]:
+    """
+    实时检测指定卡号是否已被注册。
+
+    结合内存链地址法哈希索引 O(1) 检索与数据库兜底查询，
+    为网页端自助开户注册提供即时反馈。
+
+    Args:
+        card_number: 待检测的银行卡号字符串。
+
+    Returns:
+        Dict[str, Any]: 包含 registered（是否已注册）与 message 提示信息的字典。
+    """
+    clean_card: str = card_number.strip()
+    # 先查内存哈希索引，再查数据库确保与外部变更保持一致
+    exists_in_index: bool = seed_service.card_hash_index.get(clean_card) is not None
+    exists_in_db: bool = False
+    if not exists_in_index:
+        with get_db_cursor() as cursor:
+            cursor.execute("SELECT id FROM users WHERE card_number = %s", (clean_card,))
+            exists_in_db = cursor.fetchone() is not None
+
+    is_registered: bool = exists_in_index or exists_in_db
+    return {
+        "card_number": clean_card,
+        "registered": is_registered,
+        "message": "该卡号已注册，请直接登录或更换新卡号。" if is_registered else "该卡号未注册，可以开户使用。",
+    }
+
+
+@router.post("/register", summary="储户自助开户注册（验证两次密码）")
+def register_customer(payload: RegisterRequest) -> Dict[str, Any]:
+    """
+    网页端自助开户注册接口。
+
+    校验流程：
+      1. 校验两次输入的密码是否完全一致；
+      2. 检测卡号是否已注册（哈希索引 + 数据库双重检测）；
+      3. 在数据库事务中创建储户记录（bcrypt 哈希）及开户初始存款流水；
+      4. 同步加密写入【选做2】密文凭证文件 credentials.enc；
+      5. 刷新内存卡号链地址法哈希索引表，注册后立即可登录。
+
+    Args:
+        payload: 注册请求体（卡号、姓名、手机号、密码、确认密码、初始存款）。
+
+    Returns:
+        Dict[str, Any]: 注册成功提示、新用户 ID 与卡号。
+    """
+    clean_card: str = payload.card_number.strip()
+    clean_name: str = payload.username.strip()
+
+    # 1. 校验两次密码是否一致
+    if payload.password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="两次输入的密码不一致，请重新核对。")
+
+    # 2. 校验卡号是否已被占用
+    if seed_service.card_hash_index.get(clean_card) is not None:
+        raise HTTPException(status_code=409, detail="该卡号已注册，请直接登录或更换新卡号。")
+
+    init_balance: float = round_money(payload.initial_balance)
+    now_text: str = now_str()
+
+    # 3. 写入 MySQL / SQLite 用户表与开户流水
+    with get_db_cursor() as cursor:
+        cursor.execute("SELECT id FROM users WHERE card_number = %s", (clean_card,))
+        if cursor.fetchone() is not None:
+            raise HTTPException(status_code=409, detail="该卡号已注册，请直接登录或更换新卡号。")
+
+        cursor.execute(
+            """
+            INSERT INTO users (card_number, username, password_hash, role, balance, phone, created_at, updated_at)
+            VALUES (%s, %s, %s, 'customer', %s, %s, %s, %s)
+            """,
+            (clean_card, clean_name, hash_password(payload.password), init_balance, payload.phone.strip(), now_text, now_text),
+        )
+        new_user_id: int = cursor.lastrowid
+        if init_balance > 0:
+            record_transaction(
+                cursor,
+                new_user_id,
+                "DEPOSIT",
+                init_balance,
+                init_balance,
+                "BANK-OPEN",
+                "网页自助开户初始存款",
+            )
+
+    # 4. 同步写入密文凭证文件，保证登录解密校验通过
+    credential_vault.upsert_credential(clean_card, payload.password, "customer", clean_name)
+
+    # 5. 刷新内存哈希索引
+    seed_service.refresh_card_hash_index()
+
+    return {
+        "message": f"开户注册成功！欢迎 {clean_name}，卡号 {clean_card} 已可直接登录。",
+        "id": new_user_id,
+        "card_number": clean_card,
+    }

@@ -17,6 +17,23 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=4, max_length=64, description="登录密码")
 
 
+class RegisterRequest(BaseModel):
+    """储户网页端自助注册开户请求模型。"""
+
+    # 拟注册的银行卡号
+    card_number: str = Field(..., min_length=6, max_length=32, description="银行卡号（至少6位）")
+    # 储户真实姓名
+    username: str = Field(..., min_length=1, max_length=64, description="储户姓名")
+    # 预留手机号（选填）
+    phone: str = Field(default="", max_length=32, description="预留手机号")
+    # 登录密码
+    password: str = Field(..., min_length=6, max_length=64, description="登录密码（至少6位）")
+    # 二次确认密码，用于防误输校验
+    confirm_password: str = Field(..., min_length=6, max_length=64, description="确认登录密码")
+    # 开户初始存入金额（元）
+    initial_balance: float = Field(default=10000.0, ge=0, le=10000000.0, description="开户初始存款（元）")
+
+
 class ChangePasswordRequest(BaseModel):
     """用户修改自身登录密码请求模型。"""
 
