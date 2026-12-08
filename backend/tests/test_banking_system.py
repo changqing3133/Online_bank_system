@@ -100,9 +100,15 @@ class TestAlgorithms(unittest.TestCase):
         self.assertEqual(vault.verify_credential_from_file("000000000000", "wrong"), (False, False))
 
     def test_forecasting_models(self) -> None:
-        """验证【选做1】OLS 线性回归、Holt 指数平滑与 WMA 预测算法。"""
+        """验证【选做1】OLS 线性回归、Holt 阻尼指数平滑与 WMA 预测算法。"""
+        from datetime import datetime, timedelta
+
+        today = datetime.now()
         txs = [
-            {"created_at": f"2026-11-{day:02d} 10:00:00", "balance_after": 10000.0 + day * 500.0}
+            {
+                "created_at": (today - timedelta(days=15 - day)).strftime("%Y-%m-%d 10:00:00"),
+                "balance_after": 10000.0 + day * 500.0,
+            }
             for day in range(1, 16)
         ]
         for method in ("linear", "holt", "wma"):
