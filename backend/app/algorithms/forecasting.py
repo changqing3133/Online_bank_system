@@ -38,16 +38,22 @@ def _parse_datetime(raw_value: Any) -> datetime:
 def _aggregate_daily_balances(
     transactions: List[Dict[str, Any]],
     current_balance: float,
+    max_history_days: int = 60,
 ) -> List[Tuple[str, float]]:
     """
-    将账户交易流水按日期聚合为“每日日终余额”时间序列。
+    将账户交易流水按真实日历日聚合为等间隔的“每日日终余额”时间序列。
+
+    关键修复：对无交易的中间日期执行“前向填充（Forward-Fill）”，
+    保持每日余额为前一交易日日终余额，避免因仅保留有交易的稀疏日期
+    而把“隔 30 天发生一次 4000 元支出”误判为“每天净流出 4000 元”。
 
     Args:
         transactions: 按时间升序排列的账户历史交易流水列表。
-        current_balance: 账户当前实时活期余额（作为兜底数据点）。
+        current_balance: 账户当前实时活期余额（作为最新一日的兜底数据点）。
+        max_history_days: 参与拟合的最大历史回溯天数，默认近 60 天。
 
     Returns:
-        List[Tuple[str, float]]: 按日期升序排列的 (日期字符串 YYYY-MM-DD, 日终余额) 列表。
+        List[Tuple[str, float]]: 按真实日历连续排列的 (日期 YYYY-MM-DD, 日终余额) 列表。
     """
     # 使用字典记录每一天最后一笔交易后的余额快照
     daily_map: Dict[str, float] = {}
@@ -56,14 +62,45 @@ def _aggregate_daily_balances(
         day_str: str = tx_dt.strftime("%Y-%m-%d")
         daily_map[day_str] = float(tx["balance_after"])
 
+    today_dt: datetime = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_str: str = today_dt.strftime("%Y-%m-%d")
+
     # 若尚无历史交易，则至少构造今天的一个数据点
     if not daily_map:
-        today_str: str = datetime.now().strftime("%Y-%m-%d")
         return [(today_str, round(current_balance, 2))]
 
-    # 按日期键升序排列并返回序列
+    # 确定历史序列起止日历日期（终点取最新交易日与今日的较晚者）
     sorted_days: List[str] = sorted(daily_map.keys())
-    return [(day, round(daily_map[day], 2)) for day in sorted_days]
+    first_dt: datetime = datetime.strptime(sorted_days[0], "%Y-%m-%d")
+    last_tx_dt: datetime = datetime.strptime(sorted_days[-1], "%Y-%m-%d")
+    end_dt: datetime = max(last_tx_dt, today_dt)
+    # 限制最长回溯窗口，防止超长历史稀释近期趋势
+    min_start_dt: datetime = end_dt - timedelta(days=max_history_days - 1)
+    start_dt: datetime = max(first_dt, min_start_dt)
+
+    # 计算窗口起点之前的最近已知余额（用于前向填充初始值）
+    running_balance: float = round(daily_map[sorted_days[0]], 2)
+    start_str: str = start_dt.strftime("%Y-%m-%d")
+    for day_key in sorted_days:
+        if day_key <= start_str:
+            running_balance = round(daily_map[day_key], 2)
+        else:
+            break
+
+    # 逐日遍历连续日历，无交易日期沿用前一日日终余额（前向填充）
+    continuous_series: List[Tuple[str, float]] = []
+    cursor_dt: datetime = start_dt
+    while cursor_dt <= end_dt:
+        cur_str: str = cursor_dt.strftime("%Y-%m-%d")
+        if cur_str in daily_map:
+            running_balance = round(daily_map[cur_str], 2)
+        elif cur_str == today_str:
+            # 当日无交易时与账户当前实时余额保持一致
+            running_balance = round(current_balance, 2)
+        continuous_series.append((cur_str, running_balance))
+        cursor_dt += timedelta(days=1)
+
+    return continuous_series
 
 
 def _fit_ols_linear_regression(y_values: List[float]) -> Tuple[float, float, float, float]:
@@ -121,22 +158,25 @@ def _fit_ols_linear_regression(y_values: List[float]) -> Tuple[float, float, flo
 def _predict_holt_exponential_smoothing(
     y_values: List[float],
     horizon_days: int,
-    alpha: float = 0.45,
-    beta: float = 0.25,
+    alpha: float = 0.35,
+    beta: float = 0.15,
+    phi: float = 0.88,
 ) -> List[float]:
     """
-    Holt 双参数线性趋势指数平滑预测算法。
+    Holt 阻尼趋势双参数指数平滑预测算法（Gardner-McKenzie Damped Trend）。
 
     递推方程：
-        L_t = α * y_t + (1 - α) * (L_{t-1} + T_{t-1})
-        T_t = β * (L_t - L_{t-1}) + (1 - β) * T_{t-1}
-        ŷ_{n+h} = L_n + h * T_n
+        L_t = α * y_t + (1 - α) * (L_{t-1} + φ * T_{t-1})
+        T_t = β * (L_t - L_{t-1}) + (1 - β) * φ * T_{t-1}
+        ŷ_{n+h} = L_n + (φ + φ² + ... + φ^h) * T_n
+    引入阻尼系数 φ ∈ (0, 1) 可防止单笔大额转出/买理财在长周期外推中被线性放大至清零。
 
     Args:
-        y_values: 历史日终余额序列。
+        y_values: 按真实日历连续排列的历史日终余额序列。
         horizon_days: 向未来预测的天数。
         alpha: 水平平滑系数（0 < alpha < 1）。
         beta: 趋势平滑系数（0 < beta < 1）。
+        phi: 趋势阻尼系数（0 < phi <= 1，默认 0.88）。
 
     Returns:
         List[float]: 未来 horizon_days 天的逐日预测余额列表（非负截断）。
@@ -147,20 +187,24 @@ def _predict_holt_exponential_smoothing(
     if n == 1:
         return [round(max(0.0, y_values[0]), 2)] * horizon_days
 
-    # 初始化水平值 L_0 与趋势值 T_0
+    # 初始化水平值 L_0 与初始趋势值 T_0
     level: float = y_values[0]
     trend: float = y_values[1] - y_values[0]
 
-    # 迭代更新每个历史时间步的水平与趋势估计
+    # 迭代更新每个历史时间步的水平与阻尼趋势估计
     for idx in range(1, n):
         prev_level: float = level
-        level = alpha * y_values[idx] + (1.0 - alpha) * (level + trend)
-        trend = beta * (level - prev_level) + (1.0 - beta) * trend
+        level = alpha * y_values[idx] + (1.0 - alpha) * (level + phi * trend)
+        trend = beta * (level - prev_level) + (1.0 - beta) * phi * trend
 
-    # 推演未来 h 天的预测值
+    # 推演未来 h 天的阻尼趋势预测值
     forecasts: List[float] = []
-    for step in range(1, horizon_days + 1):
-        predicted_val: float = max(0.0, level + step * trend)
+    damped_weight_sum: float = 0.0
+    phi_power: float = 1.0
+    for _ in range(1, horizon_days + 1):
+        phi_power *= phi
+        damped_weight_sum += phi_power
+        predicted_val: float = max(0.0, level + damped_weight_sum * trend)
         forecasts.append(round(predicted_val, 2))
     return forecasts
 

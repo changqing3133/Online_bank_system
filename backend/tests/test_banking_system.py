@@ -116,6 +116,17 @@ class TestAlgorithms(unittest.TestCase):
                 # 加权移动平均用于平滑近期波动，预测值位于近期窗口均值附近
                 self.assertGreater(report["predicted_end_balance"], 16000.0)
 
+        # 稀疏交易回归测试：30 天前开户存 10382.37，今日单笔买理财 4000，绝不能误判成每天 -4000 导致 2 天清零
+        sparse_txs = [
+            {"created_at": "2026-11-08 08:00:00", "balance_after": 10382.37},
+            {"created_at": "2026-12-08 09:00:00", "balance_after": 6382.37},
+        ]
+        for method in ("linear", "holt", "wma"):
+            sparse_report = forecast_account_balance(sparse_txs, current_balance=6382.37, horizon_days=14, method=method)
+            self.assertGreaterEqual(len(sparse_report["history"]), 30)
+            self.assertGreater(sparse_report["daily_slope"], -500.0)
+            self.assertGreater(sparse_report["forecast"][1]["predicted_balance"], 5000.0)
+
 
 class TestOnlineBankingIntegration(unittest.TestCase):
     """网上银行全业务流程集成测试。"""
