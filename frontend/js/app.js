@@ -54,18 +54,41 @@ const App = {
     }
   },
 
-  /** 绑定登录表单与角色切换事件 */
+  /** 绑定登录表单、密码可见切换、演示账号快捷填充与角色切换事件 */
   bindLogin() {
     const cardInput = document.getElementById("login-card");
+    const pwInput = document.getElementById("login-password");
+    const togglePwBtn = document.getElementById("toggle-pw");
+    const switchRole = (role, autoFillCard = true) => {
+      document.querySelectorAll(".role-btn").forEach((b) => b.classList.toggle("active", b.dataset.role === role));
+      this.loginRole = role;
+      if (autoFillCard) cardInput.value = role === "admin" ? "admin001" : "622202000001";
+      cardInput.placeholder = role === "admin" ? "请输入管理员账号" : "请输入银行卡号";
+    };
+
     document.querySelectorAll(".role-btn").forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll(".role-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        this.loginRole = btn.dataset.role;
-        cardInput.value = this.loginRole === "admin" ? "admin001" : "622202000001";
-        cardInput.placeholder = this.loginRole === "admin" ? "请输入管理员账号" : "请输入银行卡号";
+      btn.onclick = () => switchRole(btn.dataset.role, true);
+    });
+
+    // 密码显示/隐藏切换
+    if (togglePwBtn) {
+      togglePwBtn.onclick = () => {
+        const isHidden = pwInput.type === "password";
+        pwInput.type = isHidden ? "text" : "password";
+        togglePwBtn.textContent = isHidden ? "🙈" : "👁";
+      };
+    }
+
+    // 演示账号一键填充
+    document.querySelectorAll(".demo-chip").forEach((chip) => {
+      chip.onclick = () => {
+        switchRole(chip.dataset.fillRole, false);
+        cardInput.value = chip.dataset.fillCard;
+        pwInput.value = chip.dataset.fillPw;
+        document.getElementById("login-error").textContent = "";
       };
     });
+
     document.getElementById("login-form").onsubmit = async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("login-error");
@@ -73,11 +96,12 @@ const App = {
       try {
         const r = await apiRequest("/api/auth/login", { method: "POST", body: {
           card_number: cardInput.value.trim(),
-          password: document.getElementById("login-password").value,
+          password: pwInput.value,
         } });
         localStorage.setItem(TOKEN_KEY, r.access_token);
         localStorage.setItem(USER_KEY, JSON.stringify(r.user));
-        document.getElementById("login-password").value = "";
+        pwInput.value = "";
+        pwInput.type = "password";
         showToast(`欢迎您，${r.user.username}！`, "success");
         this.enter(r.user);
       } catch (err) {

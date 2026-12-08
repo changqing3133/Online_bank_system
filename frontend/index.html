@@ -7,34 +7,118 @@
   <link rel="stylesheet" href="/static/css/style.css" />
 </head>
 <body>
-  <!-- ===================== 登录页 ===================== -->
+  <!-- ===================== 登录页（淡蓝现代分栏卡片设计） ===================== -->
   <section id="login-view" class="login-view">
-    <div class="login-brand">
-      <div class="brand-logo">★</div>
-      <h1>星辰网上银行</h1>
-      <p>安全 · 便捷 · 智能 —— 网上银行仿真系统</p>
-      <ul class="brand-features">
-        <li>🔐 卡号/密码密文存储，连续 3 次错误自动冻结</li>
-        <li>💰 定活期互转 · 四类风险理财产品</li>
-        <li>📈 基于历史余额的智能预测分析</li>
-      </ul>
-    </div>
-    <form id="login-form" class="login-card" autocomplete="off">
-      <h2>账户登录</h2>
-      <div class="role-switch">
-        <button type="button" class="role-btn active" data-role="customer">储户登录</button>
-        <button type="button" class="role-btn" data-role="admin">管理员登录</button>
+    <div class="login-bg-orb orb-1"></div>
+    <div class="login-bg-orb orb-2"></div>
+
+    <div class="login-shell">
+      <!-- 左侧淡蓝品牌展示区 -->
+      <div class="login-brand">
+        <div class="brand-header">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2L3 7v2h18V7l-9-5z"/><path d="M5 9v9"/><path d="M9.5 9v9"/><path d="M14.5 9v9"/><path d="M19 9v9"/><path d="M3 18h18v3H3z"/>
+            </svg>
+          </div>
+          <div>
+            <span class="brand-badge">STAR BANK · 网上银行仿真系统</span>
+            <h1>星辰网上银行</h1>
+          </div>
+        </div>
+        <p class="brand-subtitle">以数据安全与智能分析为核心，提供清晰、流畅、可信赖的线上金融服务体验。</p>
+
+        <!-- 模拟星辰电子银行卡视觉卡片 -->
+        <div class="visual-card">
+          <div class="visual-card-top">
+            <span class="visual-chip"></span>
+            <span class="visual-tag">AES-128 密文保护</span>
+          </div>
+          <div class="visual-card-num">6222 &nbsp; 0200 &nbsp; 0001</div>
+          <div class="visual-card-foot">
+            <span>STARBANK DEBIT</span>
+            <span>ONLINE BANKING</span>
+          </div>
+        </div>
+
+        <ul class="brand-features">
+          <li>
+            <span class="feat-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </span>
+            <div>
+              <strong>双层密文存储 · 防暴力破解</strong>
+              <span>PBKDF2 + Fernet 加密凭证，连续输错 3 次自动冻结保护</span>
+            </div>
+          </li>
+          <li>
+            <span class="feat-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            </span>
+            <div>
+              <strong>定活期互转 · 四类风险理财</strong>
+              <span>支持 4 档整存整取、保本至高风险理财及行内实时转账</span>
+            </div>
+          </li>
+          <li>
+            <span class="feat-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </span>
+            <div>
+              <strong>历史余额智能趋势预测</strong>
+              <span>内置 OLS 线性回归、Holt 指数平滑与加权移动平均模型</span>
+            </div>
+          </li>
+        </ul>
       </div>
-      <label>卡号 / 账号
-        <input id="login-card" type="text" placeholder="请输入银行卡号" value="622202000001" required />
-      </label>
-      <label>登录密码
-        <input id="login-password" type="password" placeholder="请输入密码" required />
-      </label>
-      <div id="login-error" class="form-error"></div>
-      <button type="submit" class="btn btn-primary btn-block">登 录</button>
-      <p class="hint">演示账号：储户 622202000001 ~ 622202000120 / 123456；管理员 admin001 / admin123</p>
-    </form>
+
+      <!-- 右侧洁净登录表单区 -->
+      <form id="login-form" class="login-card" autocomplete="off">
+        <div class="login-card-head">
+          <h2>欢迎登录</h2>
+          <p>请选择登录身份并输入您的银行卡号与密码</p>
+        </div>
+
+        <div class="role-switch" role="tablist">
+          <button type="button" class="role-btn active" data-role="customer">储户登录</button>
+          <button type="button" class="role-btn" data-role="admin">管理员登录</button>
+        </div>
+
+        <div class="field-group">
+          <label for="login-card">卡号 / 账号</label>
+          <div class="input-wrap">
+            <span class="input-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            </span>
+            <input id="login-card" type="text" placeholder="请输入银行卡号" value="622202000001" required />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="login-password">登录密码</label>
+          <div class="input-wrap">
+            <span class="input-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </span>
+            <input id="login-password" type="password" placeholder="请输入登录密码" required />
+            <button type="button" id="toggle-pw" class="pw-toggle" title="显示/隐藏密码" aria-label="显示或隐藏密码">👁</button>
+          </div>
+        </div>
+
+        <div id="login-error" class="form-error"></div>
+
+        <button type="submit" class="btn btn-primary btn-block login-submit">安全登录</button>
+
+        <div class="demo-box">
+          <div class="demo-title">快捷体验演示账号（点击自动填充）</div>
+          <div class="demo-chips">
+            <button type="button" class="demo-chip" data-fill-card="622202000001" data-fill-pw="123456" data-fill-role="customer">储户：622202000001 / 123456</button>
+            <button type="button" class="demo-chip" data-fill-card="admin001" data-fill-pw="admin123" data-fill-role="admin">管理员：admin001 / admin123</button>
+          </div>
+          <p class="demo-note">共内置 120 名仿真储户（622202000001 ~ 622202000120），初始密码均为 123456</p>
+        </div>
+      </form>
+    </div>
   </section>
 
   <!-- ===================== 主界面 ===================== -->

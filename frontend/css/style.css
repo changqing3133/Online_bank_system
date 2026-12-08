@@ -33,26 +33,290 @@ body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; bac
 .btn-block { width: 100%; padding: 12px; font-size: 16px; margin-top: 8px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 
-/* ---------- 登录页 ---------- */
-.login-view { min-height: 100vh; display: flex; align-items: center; justify-content: center; gap: 80px;
-  background: linear-gradient(135deg, #0f2a7a 0%, #1f4fd1 55%, #3b82f6 100%); padding: 40px; }
-.login-brand { color: #fff; max-width: 420px; }
-.login-brand h1 { font-size: 40px; margin: 18px 0 10px; letter-spacing: 2px; }
-.login-brand p { opacity: .85; font-size: 16px; }
-.brand-features { list-style: none; margin-top: 30px; line-height: 2.4; opacity: .92; }
-.brand-logo { width: 64px; height: 64px; border-radius: 18px; background: var(--accent); color: #fff; display: flex;
-  align-items: center; justify-content: center; font-size: 34px; box-shadow: 0 8px 20px rgba(0,0,0,.2); }
-.brand-logo.sm { width: 32px; height: 32px; font-size: 18px; border-radius: 9px; display: inline-flex; }
-.login-card { background: #fff; width: 380px; padding: 36px; border-radius: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
-.login-card h2 { margin-bottom: 18px; }
-.login-card label, .form label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+/* ---------- 登录页（淡蓝现代分栏风格） ---------- */
+.login-view {
+  min-height: 100vh;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 36px 24px;
+  background:
+    radial-gradient(circle at 15% 20%, rgba(147, 197, 253, 0.45), transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(186, 230, 253, 0.55), transparent 45%),
+    linear-gradient(135deg, #f0f7ff 0%, #e0efff 50%, #e8f4fd 100%);
+}
+.login-bg-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(70px);
+  pointer-events: none;
+  z-index: 0;
+}
+.orb-1 { width: 420px; height: 420px; background: rgba(96, 165, 250, 0.25); top: -120px; left: -80px; }
+.orb-2 { width: 380px; height: 380px; background: rgba(56, 189, 248, 0.22); bottom: -110px; right: -60px; }
+
+.login-shell {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 1020px;
+  min-height: 600px;
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px);
+  border-radius: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 24px 64px rgba(37, 99, 235, 0.12), 0 4px 18px rgba(15, 41, 77, 0.05);
+  overflow: hidden;
+}
+
+/* 左侧淡蓝品牌区 */
+.login-brand {
+  padding: 46px 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #0f294d;
+  background:
+    radial-gradient(circle at 90% 10%, rgba(255, 255, 255, 0.7), transparent 45%),
+    linear-gradient(155deg, #e0f2fe 0%, #cbe6ff 52%, #dbeafe 100%);
+  border-right: 1px solid rgba(147, 197, 253, 0.35);
+}
+.brand-header { display: flex; align-items: center; gap: 16px; }
+.brand-logo {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.28);
+}
+.brand-logo.sm { width: 32px; height: 32px; font-size: 18px; border-radius: 9px; display: inline-flex; box-shadow: none; }
+.brand-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #1d4ed8;
+  background: rgba(255, 255, 255, 0.75);
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 6px;
+}
+.login-brand h1 { font-size: 28px; font-weight: 700; letter-spacing: 1px; color: #0f294d; line-height: 1.2; }
+.brand-subtitle { color: #3b5578; font-size: 14px; line-height: 1.7; margin-top: 14px; }
+
+/* 模拟电子银行卡 */
+.visual-card {
+  margin: 24px 0;
+  padding: 20px 22px;
+  border-radius: 18px;
+  color: #fff;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #1d4ed8 100%);
+  box-shadow: 0 14px 32px rgba(37, 99, 235, 0.26);
+  position: relative;
+  overflow: hidden;
+}
+.visual-card::after {
+  content: "";
+  position: absolute;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  top: -70px;
+  right: -50px;
+}
+.visual-card-top { display: flex; justify-content: space-between; align-items: center; }
+.visual-chip {
+  width: 36px;
+  height: 26px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #fde68a, #f59e0b);
+  opacity: 0.92;
+}
+.visual-tag {
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.2);
+  padding: 3px 10px;
+  border-radius: 999px;
+  backdrop-filter: blur(4px);
+}
+.visual-card-num {
+  margin: 20px 0 14px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  font-family: Consolas, "Courier New", monospace;
+}
+.visual-card-foot { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.85; letter-spacing: 1px; }
+
+/* 左侧特性列表 */
+.brand-features { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.brand-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+}
+.feat-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.brand-features strong { display: block; font-size: 13px; color: #0f294d; margin-bottom: 2px; }
+.brand-features span { font-size: 12px; color: #4b6587; line-height: 1.5; }
+
+/* 右侧表单区 */
+.login-card {
+  background: #ffffff;
+  padding: 48px 46px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.login-card-head { margin-bottom: 26px; }
+.login-card-head h2 { font-size: 26px; font-weight: 700; color: #0f172a; margin-bottom: 6px; }
+.login-card-head p { color: #64748b; font-size: 14px; }
+
+.role-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #f1f5fb;
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 24px;
+  border: 1px solid #e2ecf9;
+}
+.role-btn {
+  border: none;
+  background: transparent;
+  padding: 10px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  color: #64748b;
+  font-size: 14px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+.role-btn.active {
+  background: #ffffff;
+  color: #1d4ed8;
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.12);
+}
+
+.field-group { margin-bottom: 18px; }
+.field-group label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 8px; }
+.input-wrap { position: relative; display: flex; align-items: center; }
+.input-icon {
+  position: absolute;
+  left: 14px;
+  color: #94a3b8;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.input-wrap input {
+  width: 100%;
+  margin-top: 0;
+  padding: 12px 42px 12px 42px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #0f172a;
+  background: #f8fbff;
+  transition: all 0.2s ease;
+}
+.input-wrap input:focus {
+  border-color: #3b82f6;
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.12);
+}
+.pw-toggle {
+  position: absolute;
+  right: 12px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 15px;
+  opacity: 0.55;
+  padding: 4px;
+  transition: opacity 0.2s;
+}
+.pw-toggle:hover { opacity: 1; }
+
+.form label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
 input, select, textarea { width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
   font-size: 14px; outline: none; background: #fafbff; }
 input:focus, select:focus { border-color: var(--primary); background: #fff; }
-.role-switch { display: flex; background: var(--bg); border-radius: 10px; padding: 4px; margin-bottom: 18px; }
-.role-btn { flex: 1; border: none; background: transparent; padding: 8px; border-radius: 8px; cursor: pointer; color: var(--muted); }
-.role-btn.active { background: #fff; color: var(--primary); font-weight: 600; box-shadow: 0 2px 6px rgba(0,0,0,.06); }
-.form-error { color: var(--danger); min-height: 20px; font-size: 13px; }
+
+.form-error {
+  color: #dc2626;
+  font-size: 13px;
+  min-height: 22px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+}
+.form-error:not(:empty) {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  padding: 9px 12px;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+
+.login-submit {
+  height: 46px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.26);
+}
+.login-submit:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 24px rgba(37, 99, 235, 0.34);
+}
+
+.demo-box {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px dashed #e2e8f0;
+}
+.demo-title { font-size: 12px; font-weight: 600; color: #64748b; margin-bottom: 10px; }
+.demo-chips { display: flex; flex-direction: column; gap: 8px; }
+.demo-chip {
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid #dbeafe;
+  background: #f0f7ff;
+  color: #1e40af;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.demo-chip:hover { background: #dbeafe; border-color: #93c5fd; }
+.demo-note { color: #94a3b8; font-size: 11px; margin-top: 10px; line-height: 1.5; }
 .hint { color: var(--muted); font-size: 12px; margin-top: 14px; line-height: 1.6; }
 
 /* ---------- 主框架 ---------- */
@@ -148,4 +412,9 @@ tr:hover td { background: #f8faff; }
 .toast.info { background: var(--primary); }
 .vault-pre { background: #0f1d4a; color: #8be9fd; padding: 14px; border-radius: 10px; font-family: Consolas, monospace; font-size: 12px; word-break: break-all; white-space: pre-wrap; }
 
-@media (max-width: 1100px) { .grid-4 { grid-template-columns: repeat(2, 1fr); } .grid-3 { grid-template-columns: repeat(2, 1fr); } .login-brand { display: none; } }
+@media (max-width: 960px) {
+  .login-shell { grid-template-columns: 1fr; max-width: 460px; min-height: auto; }
+  .login-brand { display: none; }
+  .login-card { padding: 36px 28px; }
+}
+@media (max-width: 1100px) { .grid-4 { grid-template-columns: repeat(2, 1fr); } .grid-3 { grid-template-columns: repeat(2, 1fr); } }
