@@ -5,23 +5,24 @@
 # ============================================================
 services:
   mysql:
-    image: mysql:8.0
+    image: mysql:8.0.45
     container_name: starbank-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_pass_2026}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-online_bank_db}
-      MYSQL_USER: ${MYSQL_USER:-bank_user}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-bank_pass_2026}
+      MYSQL_ROOT_PASSWORD: ${DOCKER_MYSQL_ROOT_PASSWORD:-root_pass_2026}
+      MYSQL_DATABASE: ${DOCKER_MYSQL_DATABASE:-online_bank_db}
+      MYSQL_USER: ${DOCKER_MYSQL_USER:-bank_user}
+      MYSQL_PASSWORD: ${DOCKER_MYSQL_PASSWORD:-bank_pass_2026}
       TZ: Asia/Shanghai
     ports:
-      - "3306:3306"
+      # 宿主机映射到 3307，避免与本地已安装的 Windows MySQL (3306) 端口冲突
+      - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root_pass_2026}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DOCKER_MYSQL_ROOT_PASSWORD:-root_pass_2026}"]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -39,9 +40,9 @@ services:
       DB_TYPE: mysql
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
-      MYSQL_USER: ${MYSQL_USER:-bank_user}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-bank_pass_2026}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-online_bank_db}
+      MYSQL_USER: ${DOCKER_MYSQL_USER:-bank_user}
+      MYSQL_PASSWORD: ${DOCKER_MYSQL_PASSWORD:-bank_pass_2026}
+      MYSQL_DATABASE: ${DOCKER_MYSQL_DATABASE:-online_bank_db}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-online-bank-jwt-super-secret-key-2026}
       VAULT_MASTER_SECRET: ${VAULT_MASTER_SECRET:-starbank-aes-vault-master-secret-2026}
       CREDENTIAL_VAULT_PATH: /app/backend/data/credentials.enc
