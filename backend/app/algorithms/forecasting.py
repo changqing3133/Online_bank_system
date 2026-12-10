@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """
 模块名称: forecasting.py
-模块功能: 【选做要求1】基于账户历史余额时间序列数据，实现多种数值预测算法：
+模块功能: 【选做要求1】基于账户历史余额时间序列数据的预测分析，采用
+          “行为趋势（统计模型） + 确定性现金流（解析计算）” 分解模型：
+          0. 剔除内部划转：买理财 / 存定期 / 赎回只是本人资金搬家，不计入收支趋势；
           1. 最小二乘线性回归（Ordinary Least Squares, OLS）：拟合长期收支线性趋势；
-          2. Holt 双参数指数平滑法（Double Exponential Smoothing）：同时捕捉水平值与近期趋势斜率；
-          3. 加权移动平均（Weighted Moving Average, WMA）：侧重近期余额波动平滑预测。
+          2. Holt 阻尼趋势指数平滑（Damped Trend）：同时捕捉水平值与近期趋势斜率；
+          3. 加权移动平均（Weighted Moving Average, WMA）：侧重近期余额波动平滑预测；
+          4. 定期 / 理财的预期收益计提与定期到期回款按利率公式解析叠加。
           算法全部采用纯 Python 数值计算手写实现，便于教学演示与复杂度分析。
 """
 
@@ -247,116 +250,283 @@ def _predict_weighted_moving_average(
     return forecasts
 
 
+# 账户内部资金划转类交易：仅在本人活期 / 定期 / 理财之间搬家，不代表真实收入或消费
+INTERNAL_TX_TYPES: Tuple[str, ...] = ("FIXED_IN", "FIXED_OUT", "WEALTH_BUY", "WEALTH_REDEEM")
+
+# 预测口径名称映射
+SCOPE_LABELS: Dict[str, str] = {
+    "total": "总资产口径（活期 + 定期 + 理财）",
+    "demand": "活期余额口径（可用资金）",
+}
+
+
+def _strip_internal_transfers(transactions: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """
+    剔除内部资金划转，重建“外部收支行为余额”序列。
+
+    做法：维护累计“已划出到定期/理财的资金” parked，
+    行为余额 = 活期日终余额 + parked。这样买理财 / 存定期前后行为余额保持不变，
+    模型只学习真实的工资入账、消费支出与转账行为。
+
+    Args:
+        transactions: 按时间升序排列的交易流水（需包含 tx_type、amount、balance_after）。
+
+    Returns:
+        Tuple[List[Dict[str, Any]], int]: (调整后的流水列表, 被识别为内部划转的交易笔数)。
+    """
+    # 累计划出到定期 / 理财的资金净额
+    parked_amount: float = 0.0
+    # 内部划转交易计数
+    internal_count: int = 0
+    adjusted: List[Dict[str, Any]] = []
+    for tx in transactions:
+        if tx.get("tx_type") in INTERNAL_TX_TYPES:
+            # 买入时 amount 为负，划出资金增加；赎回时 amount 为正，划出资金减少
+            parked_amount -= float(tx["amount"])
+            internal_count += 1
+        adjusted.append(
+            {
+                "created_at": tx["created_at"],
+                "balance_after": float(tx["balance_after"]) + parked_amount,
+            }
+        )
+    return adjusted, internal_count
+
+
+def _model_increments(
+    y_values: List[float],
+    horizon_days: int,
+    method: str,
+    slope: float,
+) -> List[float]:
+    """
+    计算所选模型相对“最后一个观测值”的未来增量序列 Δ_1 ... Δ_h。
+
+    以增量形式输出（而非绝对值），可把统计模型学到的“行为趋势”
+    叠加到任意口径（总资产 / 活期）的当前值上，同时避免 OLS 截距造成的首日跳变。
+
+    Args:
+        y_values: 行为余额历史序列。
+        horizon_days: 预测天数。
+        method: 模型名称 linear / holt / wma。
+        slope: OLS 回归斜率（linear 模型直接使用）。
+
+    Returns:
+        List[float]: 长度为 horizon_days 的增量列表。
+    """
+    last_value: float = y_values[-1]
+    if method == "holt":
+        raw: List[float] = _predict_holt_exponential_smoothing(y_values, horizon_days)
+    elif method == "wma":
+        raw = _predict_weighted_moving_average(y_values, horizon_days)
+    else:
+        return [slope * step for step in range(1, horizon_days + 1)]
+    return [value - last_value for value in raw]
+
+
+def _project_positions(
+    positions: List[Dict[str, Any]],
+    start_date: datetime,
+    horizon_days: int,
+) -> Tuple[List[float], List[float], List[Dict[str, Any]]]:
+    """
+    解析计算已持有定期 / 理财在预测期内的确定性现金流。
+
+    - 收益计提（计入总资产）：本金 × 年化利率 × 天数 / 365；
+    - 定期到期回款（计入活期）：到期日当天本金 + 整期利息转回活期。
+
+    Args:
+        positions: 持仓列表，每项含 kind(fixed/wealth)、name、principal、annual_rate，
+                   定期另含 maturity_date 与 term_months。
+        start_date: 预测起点日期（历史序列最后一天）。
+        horizon_days: 预测天数。
+
+    Returns:
+        Tuple: (逐日累计收益计提列表, 逐日累计到期回款列表, 到期事件明细列表)。
+    """
+    accrual: List[float] = [0.0] * horizon_days
+    maturity_inflow: List[float] = [0.0] * horizon_days
+    events: List[Dict[str, Any]] = []
+    for pos in positions:
+        principal: float = float(pos["principal"])
+        daily_yield: float = principal * float(pos["annual_rate"]) / 365.0
+        maturity_step: int = horizon_days + 1
+        if pos.get("kind") == "fixed" and pos.get("maturity_date"):
+            maturity_dt: datetime = _parse_datetime(pos["maturity_date"]).replace(hour=0, minute=0, second=0)
+            maturity_step = (maturity_dt - start_date).days
+        for step in range(1, horizon_days + 1):
+            # 到期后不再继续计提（资金已回到活期）
+            accrual[step - 1] += daily_yield * min(step, max(maturity_step, 0))
+        if 1 <= maturity_step <= horizon_days:
+            # 到期回款 = 本金 + 整期定期利息
+            payout: float = principal * (1 + float(pos["annual_rate"]) * int(pos.get("term_months", 0)) / 12)
+            for step in range(maturity_step, horizon_days + 1):
+                maturity_inflow[step - 1] += payout
+            events.append(
+                {
+                    "date": (start_date + timedelta(days=maturity_step)).strftime("%Y-%m-%d"),
+                    "name": pos.get("name", "定期存单"),
+                    "amount": round(payout, 2),
+                }
+            )
+    return accrual, maturity_inflow, events
+
+
 def forecast_account_balance(
     transactions: List[Dict[str, Any]],
     current_balance: float,
     horizon_days: int = 14,
     method: str = "linear",
+    scope: str = "demand",
+    positions: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
     """
-    账户历史余额预测分析主入口函数。
+    账户余额预测分析主入口（“行为趋势 + 确定性现金流”分解模型）。
 
-    根据用户历史交易流水聚合日终余额，运行指定的预测模型（默认最小二乘线性回归，
-    亦支持 Holt 指数平滑与加权移动平均），输出历史序列、未来预测序列、
-    95% 近似置信区间以及趋势分析建议。
+    预测值 = 当前值 + 行为趋势增量（统计模型） + 已知现金流（解析计算）
+
+    1. 剔除内部划转：买理财 / 存定期只是资金搬家，不计入收支趋势；
+    2. 行为趋势：在剔除后的序列上运行 OLS / Holt 阻尼平滑 / WMA；
+    3. 已知现金流：总资产口径叠加定期与理财的预期收益计提；
+       活期口径叠加预测期内到期的定期回款；
+    4. 置信区间：按历史日变动标准差 σ，以随机游走 1.96·σ·√h 发散。
 
     Args:
-        transactions: 账户历史交易流水列表（按时间升序）。
-        current_balance: 账户当前实时活期余额。
-        horizon_days: 预测未来天数（范围 3 ~ 60 天，默认 14 天）。
-        method: 预测算法名称："linear"（线性回归）、"holt"（Holt指数平滑）、"wma"（加权移动平均）。
+        transactions: 历史交易流水（按时间升序，需含 tx_type、amount、balance_after）。
+        current_balance: 当前活期余额。
+        horizon_days: 预测天数（3 ~ 60）。
+        method: 模型名称 linear / holt / wma。
+        scope: 预测口径 total（总资产）/ demand（活期余额）。
+        positions: 当前持有的定期 / 理财持仓列表（见 _project_positions）。
 
     Returns:
-        Dict[str, Any]: 包含历史点、预测点、模型评估指标与文字洞察的完整分析报告字典。
+        Dict[str, Any]: 预测报告（历史序列、预测序列、评估指标、口径说明与建议）。
     """
-    # 限制预测天数在合理范围内
     safe_horizon: int = max(3, min(60, horizon_days))
+    scope = scope if scope in SCOPE_LABELS else "demand"
+    positions = positions or []
+    invested_principal: float = round(sum(float(p["principal"]) for p in positions), 2)
 
-    # 1. 聚合每日日终余额时间序列
-    daily_series: List[Tuple[str, float]] = _aggregate_daily_balances(
-        transactions, current_balance
-    )
-    history_dates: List[str] = [item[0] for item in daily_series]
-    history_balances: List[float] = [item[1] for item in daily_series]
+    # 1. 活期原始序列与剔除内部划转后的行为序列（两者日期对齐）
+    demand_series: List[Tuple[str, float]] = _aggregate_daily_balances(transactions, current_balance)
+    adjusted_tx, internal_count = _strip_internal_transfers(transactions)
+    parked_now: float = (adjusted_tx[-1]["balance_after"] - float(transactions[-1]["balance_after"])) if transactions else 0.0
+    behaviour_series: List[Tuple[str, float]] = _aggregate_daily_balances(adjusted_tx, current_balance + parked_now)
+    behaviour_values: List[float] = [value for _, value in behaviour_series]
+    n_points: int = len(behaviour_values)
 
-    # 2. 始终计算最小二乘线性回归参数，用于输出趋势斜率、R² 与误差带
-    slope, intercept, r_squared, rmse = _fit_ols_linear_regression(history_balances)
+    # 2. 在行为序列上拟合趋势与评估指标
+    slope, _intercept, r_squared, rmse = _fit_ols_linear_regression(behaviour_values)
+    daily_changes: List[float] = [behaviour_values[i] - behaviour_values[i - 1] for i in range(1, n_points)]
+    is_flat: bool = all(abs(change) < 0.005 for change in daily_changes)
+    # 序列无波动时 R² 分母为 0，数学上无定义，返回 None 由前端显示“—”
+    r_squared_out: float | None = None if is_flat else r_squared
 
-    # 3. 根据所选算法生成未来预测值序列
-    n_points: int = len(history_balances)
-    if method == "holt":
-        method_label: str = "Holt 双参数指数平滑法"
-        predicted_values: List[float] = _predict_holt_exponential_smoothing(
-            history_balances, safe_horizon
-        )
-    elif method == "wma":
-        method_label = "加权移动平均法 (WMA)"
-        predicted_values = _predict_weighted_moving_average(
-            history_balances, safe_horizon
-        )
-    else:
+    if method not in ("linear", "holt", "wma"):
         method = "linear"
-        method_label = "最小二乘线性回归 (OLS)"
+    method_label: str = {
+        "linear": "最小二乘线性回归 (OLS)",
+        "holt": "Holt 阻尼趋势指数平滑",
+        "wma": "加权移动平均 (WMA)",
+    }[method]
+    increments: List[float] = _model_increments(behaviour_values, safe_horizon, method, slope)
+
+    # 3. 确定性现金流
+    last_date: datetime = datetime.strptime(behaviour_series[-1][0], "%Y-%m-%d")
+    accrual, maturity_inflow, maturity_events = _project_positions(positions, last_date, safe_horizon)
+
+    # 4. 根据口径组装当前值、历史序列与预测值
+    if scope == "total":
+        current_value: float = round(current_balance + invested_principal, 2)
+        # 历史行为序列整体平移，使末端与当前总资产对齐
+        shift: float = current_value - behaviour_values[-1]
+        history_points: List[Dict[str, Any]] = [
+            {"date": d, "balance": round(v + shift, 2)} for d, v in behaviour_series
+        ]
+        predicted_values: List[float] = [
+            round(max(0.0, current_value + increments[i] + accrual[i]), 2) for i in range(safe_horizon)
+        ]
+    else:
+        current_value = round(current_balance, 2)
+        history_points = [{"date": d, "balance": v} for d, v in demand_series]
         predicted_values = [
-            round(max(0.0, slope * (n_points - 1 + step) + intercept), 2)
-            for step in range(1, safe_horizon + 1)
+            round(max(0.0, current_value + increments[i] + maturity_inflow[i]), 2) for i in range(safe_horizon)
         ]
 
-    # 4. 生成未来预测日期及 95% 近似置信区间（随预测步长略微发散）
-    last_date: datetime = datetime.strptime(history_dates[-1], "%Y-%m-%d")
+    # 5. 置信区间：σ 取历史日变动标准差与回归残差的较大者；无波动时给极小先验不确定度
+    if len(daily_changes) >= 2:
+        mean_change: float = sum(daily_changes) / len(daily_changes)
+        change_std: float = math.sqrt(sum((c - mean_change) ** 2 for c in daily_changes) / (len(daily_changes) - 1))
+    else:
+        change_std = 0.0
+    sigma: float = max(change_std, rmse / max(math.sqrt(n_points), 1.0))
+    if sigma < 1.0:
+        sigma = max(current_value * 0.0005, 1.0)
     forecast_points: List[Dict[str, Any]] = []
-    # 基础不确定度，防止单点或完全线性时带宽为 0
-    base_sigma: float = max(rmse, current_balance * 0.015, 50.0)
-
     for step in range(1, safe_horizon + 1):
-        future_date_str: str = (last_date + timedelta(days=step)).strftime("%Y-%m-%d")
         pred_val: float = predicted_values[step - 1]
-        margin: float = round(1.96 * base_sigma * math.sqrt(1.0 + step / max(n_points, 5)) * 0.35, 2)
+        margin: float = 1.96 * sigma * math.sqrt(step)
         forecast_points.append(
             {
-                "date": future_date_str,
+                "date": (last_date + timedelta(days=step)).strftime("%Y-%m-%d"),
                 "predicted_balance": pred_val,
                 "lower_bound": round(max(0.0, pred_val - margin), 2),
                 "upper_bound": round(pred_val + margin, 2),
             }
         )
 
-    # 5. 生成趋势研判与理财建议文案
+    # 6. 趋势研判与建议
     end_predicted: float = predicted_values[-1]
-    delta_amount: float = round(end_predicted - current_balance, 2)
+    delta_amount: float = round(end_predicted - current_value, 2)
+    daily_yield_total: float = round(accrual[0], 2) if accrual else 0.0
+    low_confidence: bool = n_points < 7
     if slope > 15.0:
         trend_status: str = "UPWARD"
-        advice: str = (
-            f"账户历史余额呈稳健上升趋势（日均净增长约 ¥{slope:.2f}），"
-            f"预计 {safe_horizon} 天后余额可达 ¥{end_predicted:,.2f}，建议将部分闲置活期资金配置为定期存款或低风险理财以提升收益。"
-        )
+        trend_text: str = f"剔除内部划转后，真实收支呈净流入趋势（日均约 ¥{slope:,.2f}）"
     elif slope < -15.0:
         trend_status = "DOWNWARD"
-        advice = (
-            f"账户历史余额呈持续消耗趋势（日均净变化约 ¥{slope:.2f}），"
-            f"预计 {safe_horizon} 天后余额约为 ¥{end_predicted:,.2f}，建议合理控制大额支出并保留充足活期备付金。"
-        )
+        trend_text = f"剔除内部划转后，真实收支呈净流出趋势（日均约 ¥{slope:,.2f}）"
     else:
         trend_status = "STABLE"
-        advice = (
-            f"账户余额走势整体平稳（日均波动 ¥{slope:.2f}），"
-            f"预计 {safe_horizon} 天后余额维持在 ¥{end_predicted:,.2f} 左右，可按需搭配半年期定期或保本收益类产品。"
+        trend_text = f"剔除内部划转后，真实收支基本平稳（日均 ¥{slope:,.2f}）"
+
+    advice_parts: List[str] = [trend_text]
+    if internal_count:
+        advice_parts.append(f"已识别 {internal_count} 笔买理财 / 存定期等内部划转，未计入收支趋势")
+    if scope == "total" and invested_principal > 0:
+        advice_parts.append(
+            f"已持有定期与理财本金 ¥{invested_principal:,.2f}，按预期年化收益每日约增值 ¥{daily_yield_total:,.2f}"
         )
+    if scope == "demand" and maturity_events:
+        advice_parts.append(
+            "预测期内有定期到期回款：" + "；".join(f"{e['date']} {e['name']} ¥{e['amount']:,.2f}" for e in maturity_events)
+        )
+    advice_parts.append(f"预计 {safe_horizon} 天后{'总资产' if scope == 'total' else '活期余额'}约 ¥{end_predicted:,.2f}")
+    if low_confidence:
+        advice_parts.append(f"历史数据仅 {n_points} 天，趋势可信度较低，积累更多交易后预测会更准确")
+    advice: str = "；".join(advice_parts) + "。"
 
     return {
         "method": method,
         "method_label": method_label,
+        "scope": scope,
+        "scope_label": SCOPE_LABELS[scope],
         "horizon_days": safe_horizon,
-        "current_balance": round(current_balance, 2),
+        "current_balance": current_value,
         "predicted_end_balance": end_predicted,
         "predicted_change": delta_amount,
         "daily_slope": round(slope, 2),
-        "r_squared": r_squared,
+        "r_squared": r_squared_out,
         "rmse": rmse,
+        "sigma": round(sigma, 2),
         "trend_status": trend_status,
         "advice": advice,
-        "history": [
-            {"date": d, "balance": b} for d, b in daily_series
-        ],
+        "data_points": n_points,
+        "low_confidence": low_confidence,
+        "excluded_internal_count": internal_count,
+        "invested_principal": invested_principal,
+        "daily_expected_yield": daily_yield_total,
+        "maturity_events": maturity_events,
+        "history": history_points,
         "forecast": forecast_points,
     }

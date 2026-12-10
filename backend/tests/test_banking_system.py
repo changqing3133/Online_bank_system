@@ -133,6 +133,59 @@ class TestAlgorithms(unittest.TestCase):
             self.assertGreater(sparse_report["daily_slope"], -500.0)
             self.assertGreater(sparse_report["forecast"][1]["predicted_balance"], 5000.0)
 
+    def test_forecast_excludes_internal_transfers(self) -> None:
+        """验证买理财 / 存定期被识别为内部划转：不制造下降趋势，且总资产口径叠加预期收益。"""
+        from datetime import datetime, timedelta
+
+        today = datetime.now()
+        day0 = (today - timedelta(days=2)).strftime("%Y-%m-%d")
+        # 复现真实场景：开户存 100 万，当天买入 1 万保本理财 + 20 万高风险理财
+        txs = [
+            {"tx_type": "DEPOSIT", "amount": 1000000.0, "balance_after": 1000000.0, "created_at": f"{day0} 10:12:31"},
+            {"tx_type": "WEALTH_BUY", "amount": -10000.0, "balance_after": 990000.0, "created_at": f"{day0} 10:14:15"},
+            {"tx_type": "WEALTH_BUY", "amount": -200000.0, "balance_after": 790000.0, "created_at": f"{day0} 10:14:29"},
+        ]
+        positions = [
+            {"kind": "wealth", "name": "保本理财", "principal": 10000.0, "annual_rate": 0.0235},
+            {"kind": "wealth", "name": "高风险理财", "principal": 200000.0, "annual_rate": 0.115},
+        ]
+        total = forecast_account_balance(txs, 790000.0, 14, "linear", scope="total", positions=positions)
+        # 内部划转被识别，收支趋势为 0，序列无波动时 R² 返回 None 而非误导性的 1
+        self.assertEqual(total["excluded_internal_count"], 2)
+        self.assertEqual(total["daily_slope"], 0.0)
+        self.assertIsNone(total["r_squared"])
+        # 总资产 = 79 万活期 + 21 万理财本金，14 天按预期年化计提收益约 ¥891
+        self.assertAlmostEqual(total["current_balance"], 1000000.0, places=2)
+        expected_yield = (10000 * 0.0235 + 200000 * 0.115) / 365 * 14
+        self.assertAlmostEqual(total["predicted_change"], expected_yield, delta=1.0)
+        # 无波动账户的置信带应很窄（不再出现 ±1.2 万的宽带）
+        last = total["forecast"][-1]
+        self.assertLess(last["upper_bound"] - last["lower_bound"], 10000.0)
+
+        demand = forecast_account_balance(txs, 790000.0, 14, "holt", scope="demand", positions=positions)
+        self.assertAlmostEqual(demand["predicted_end_balance"], 790000.0, places=2)
+
+    def test_forecast_fixed_deposit_maturity_inflow(self) -> None:
+        """验证活期口径在定期到期日计入本金 + 利息回款。"""
+        from datetime import datetime, timedelta
+
+        today = datetime.now()
+        txs = [
+            {"tx_type": "DEPOSIT", "amount": 50000.0, "balance_after": 50000.0,
+             "created_at": (today - timedelta(days=5)).strftime("%Y-%m-%d 09:00:00")},
+            {"tx_type": "FIXED_IN", "amount": -20000.0, "balance_after": 30000.0,
+             "created_at": (today - timedelta(days=5)).strftime("%Y-%m-%d 09:30:00")},
+        ]
+        positions = [{
+            "kind": "fixed", "name": "半年期整存整取", "principal": 20000.0, "annual_rate": 0.0165,
+            "term_months": 6, "maturity_date": (today + timedelta(days=3)).strftime("%Y-%m-%d 09:30:00"),
+        }]
+        demand = forecast_account_balance(txs, 30000.0, 7, "linear", scope="demand", positions=positions)
+        self.assertEqual(len(demand["maturity_events"]), 1)
+        payout = 20000.0 * (1 + 0.0165 * 6 / 12)
+        self.assertAlmostEqual(demand["forecast"][-1]["predicted_balance"], 30000.0 + payout, delta=1.0)
+        self.assertAlmostEqual(demand["forecast"][0]["predicted_balance"], 30000.0, delta=1.0)
+
 
 class TestOnlineBankingIntegration(unittest.TestCase):
     """网上银行全业务流程集成测试。"""

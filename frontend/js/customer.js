@@ -90,38 +90,49 @@ const CustomerPages = {
   async forecast(page) {
     page.innerHTML = `<div class="card">
       <div class="toolbar">
+        <label class="muted">预测口径 <select id="fc-scope">
+          <option value="total">总资产（活期 + 定期 + 理财）</option>
+          <option value="demand">活期余额（可用资金）</option></select></label>
         <label class="muted">预测算法 <select id="fc-method">
           <option value="linear">最小二乘线性回归 (OLS)</option>
-          <option value="holt">Holt 双参数指数平滑</option>
+          <option value="holt">Holt 阻尼趋势指数平滑</option>
           <option value="wma">加权移动平均 (WMA)</option></select></label>
         <label class="muted">预测天数 <select id="fc-days">
           <option>7</option><option selected>14</option><option>30</option><option>60</option></select></label>
       </div>
       <div id="fc-stats" class="grid grid-4"></div>
       <div id="fc-chart" class="chart-box"></div>
-      <div class="chart-legend"><span><span class="legend-dot" style="background:#1f4fd1"></span>历史日终余额</span>
-        <span><span class="legend-dot" style="background:#f5a524"></span>预测余额</span>
+      <div class="chart-legend"><span><span class="legend-dot" style="background:#1f4fd1"></span>历史日终值</span>
+        <span><span class="legend-dot" style="background:#f5a524"></span>预测值</span>
         <span><span class="legend-dot" style="background:rgba(245,165,36,.25)"></span>95% 置信区间</span></div>
     </div>
-    <div class="card"><h3>智能分析建议</h3><div id="fc-advice" class="advice"></div></div>
+    <div class="card"><h3>智能分析建议</h3><div id="fc-advice" class="advice"></div>
+      <p class="muted" style="margin-top:12px;line-height:1.8;font-size:12px">
+        预测原理：预测值 = 当前值 + 收支行为趋势（统计模型） + 已知现金流（利率公式）。
+        买理财 / 存定期 / 赎回只是本人资金搬家，已从趋势中剔除；定期与理财按预期年化收益计提，定期到期回款在到期日计入活期。</p></div>
     <div class="card"><h3>预测明细</h3><div id="fc-table" class="table-wrap"></div></div>`;
     const load = async () => {
+      const scope = page.querySelector("#fc-scope").value;
       const method = page.querySelector("#fc-method").value;
       const days = page.querySelector("#fc-days").value;
-      const r = await apiRequest(`/api/customer/forecast?method=${method}&days=${days}`);
+      const r = await apiRequest(`/api/customer/forecast?method=${method}&days=${days}&scope=${scope}`);
       const changeCls = r.predicted_change >= 0 ? "text-up" : "text-down";
-      const trendText = { UPWARD: "📈 上升", DOWNWARD: "📉 下降", STABLE: "➖ 平稳" }[r.trend_status];
+      const trendText = { UPWARD: "📈 净流入", DOWNWARD: "📉 净流出", STABLE: "➖ 平稳" }[r.trend_status];
+      const valueName = r.scope === "total" ? "总资产" : "活期余额";
+      const r2Text = r.r_squared === null ? "—" : r.r_squared;
+      const r2Note = r.r_squared === null ? "序列无波动，R² 无定义" : `RMSE ${formatMoney(r.rmse)}`;
       page.querySelector("#fc-stats").innerHTML = `
-        <div><div class="stat-label">当前余额</div><div class="stat-value">${formatMoney(r.current_balance)}</div></div>
+        <div><div class="stat-label">当前${valueName}</div><div class="stat-value">${formatMoney(r.current_balance)}</div>
+          <div class="stat-sub">${r.scope === "total" ? `含定期/理财本金 ${formatMoney(r.invested_principal)}` : "可用于转账与消费"}</div></div>
         <div><div class="stat-label">${r.horizon_days} 天后预测</div><div class="stat-value">${formatMoney(r.predicted_end_balance)}</div>
           <div class="stat-sub ${changeCls}">${r.predicted_change >= 0 ? "+" : ""}${formatMoney(r.predicted_change)}</div></div>
-        <div><div class="stat-label">趋势 / 日均变化</div><div class="stat-value">${trendText}</div>
-          <div class="stat-sub">${formatMoney(r.daily_slope)} / 天</div></div>
-        <div><div class="stat-label">拟合优度 R² / RMSE</div><div class="stat-value">${r.r_squared}</div>
-          <div class="stat-sub">RMSE ${formatMoney(r.rmse)} ｜ ${r.method_label}</div></div>`;
+        <div><div class="stat-label">收支趋势（已剔除内部划转）</div><div class="stat-value">${trendText}</div>
+          <div class="stat-sub">${formatMoney(r.daily_slope)} / 天${r.daily_expected_yield ? ` ｜ 理财定期日均收益 ${formatMoney(r.daily_expected_yield)}` : ""}</div></div>
+        <div><div class="stat-label">拟合优度 R²</div><div class="stat-value">${r2Text}</div>
+          <div class="stat-sub">${r2Note} ｜ 样本 ${r.data_points} 天${r.low_confidence ? " ⚠ 数据偏少" : ""}</div></div>`;
       renderForecastChart(page.querySelector("#fc-chart"), r.history, r.forecast);
       page.querySelector("#fc-advice").textContent = r.advice;
-      page.querySelector("#fc-table").innerHTML = `<table><tr><th>日期</th><th>预测余额</th><th>下限</th><th>上限</th></tr>
+      page.querySelector("#fc-table").innerHTML = `<table><tr><th>日期</th><th>预测${valueName}</th><th>下限</th><th>上限</th></tr>
         ${r.forecast.map((f) => `<tr><td>${f.date}</td><td>${formatMoney(f.predicted_balance)}</td>
           <td class="muted">${formatMoney(f.lower_bound)}</td><td class="muted">${formatMoney(f.upper_bound)}</td></tr>`).join("")}</table>`;
     };

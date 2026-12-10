@@ -165,14 +165,20 @@ def list_transactions(
 def get_forecast(
     days: int = Query(default=14, ge=3, le=60, description="预测天数"),
     method: str = Query(default="linear", description="预测算法：linear / holt / wma"),
+    scope: str = Query(default="total", description="预测口径：total（总资产）/ demand（活期余额）"),
     user: Dict[str, Any] = Depends(_require_customer),
 ) -> Dict[str, Any]:
     """
     利用账户历史余额数据进行余额预测分析。
 
+    会把当前持有的定期存单与理财持仓一并传入模型：
+    买理财 / 存定期被识别为内部划转不计入收支趋势，
+    其预期收益与到期回款作为确定性现金流单独叠加。
+
     Args:
         days: 向未来预测的天数。
         method: 预测算法名称。
+        scope: 预测口径。
         user: 当前储户。
 
     Returns:
@@ -180,14 +186,39 @@ def get_forecast(
     """
     with get_db_cursor() as cursor:
         cursor.execute(
-            "SELECT created_at, balance_after, id FROM transactions WHERE user_id = %s",
+            "SELECT id, tx_type, amount, created_at, balance_after FROM transactions WHERE user_id = %s",
             (user["id"],),
         )
         rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
+        # 持有中的定期存单
+        cursor.execute(
+            "SELECT plan_name, principal, annual_rate, term_months, maturity_date FROM fixed_deposits "
+            "WHERE user_id = %s AND status = 'ACTIVE'",
+            (user["id"],),
+        )
+        fixed_rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
+        # 理财持仓（按预期年化收益率估算计提）
+        cursor.execute(
+            "SELECT p.name, h.amount, p.expected_return_rate FROM wealth_holdings h "
+            "JOIN wealth_products p ON h.product_id = p.id WHERE h.user_id = %s AND h.amount > 0",
+            (user["id"],),
+        )
+        wealth_rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
+
+    positions: List[Dict[str, Any]] = [
+        {"kind": "fixed", "name": f["plan_name"], "principal": f["principal"], "annual_rate": f["annual_rate"],
+         "term_months": f["term_months"], "maturity_date": f["maturity_date"]}
+        for f in fixed_rows
+    ] + [
+        {"kind": "wealth", "name": w["name"], "principal": w["amount"], "annual_rate": w["expected_return_rate"]}
+        for w in wealth_rows
+    ]
 
     # 先按时间升序排列历史流水，作为时间序列输入
     ordered_rows = merge_sort(rows, key_func=lambda r: (r["created_at"], r["id"]))
-    return forecast_account_balance(ordered_rows, round_money(user["balance"]), days, method)
+    return forecast_account_balance(
+        ordered_rows, round_money(user["balance"]), days, method, scope=scope, positions=positions
+    )
 
 
 # ======================================================================
