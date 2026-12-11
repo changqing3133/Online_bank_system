@@ -211,7 +211,6 @@ const App = {
           card_number: regCard.value.trim(),
           username: document.getElementById("reg-name").value.trim(),
           phone: document.getElementById("reg-phone").value.trim(),
-          initial_balance: Number(document.getElementById("reg-balance").value || 0),
           password: regPw.value,
           confirm_password: regConfirm.value,
         } });

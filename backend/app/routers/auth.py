@@ -279,10 +279,11 @@ def register_customer(payload: RegisterRequest) -> Dict[str, Any]:
     if seed_service.card_hash_index.get(clean_card) is not None:
         raise HTTPException(status_code=409, detail="该卡号已注册，请直接登录或更换新卡号。")
 
-    init_balance: float = round_money(payload.initial_balance)
+    # 自助开户初始余额固定为 0.00 元，资金存入需由管理员在柜台办理
+    init_balance: float = 0.0
     now_text: str = now_str()
 
-    # 3. 写入 MySQL / SQLite 用户表与开户流水
+    # 3. 写入 MySQL / SQLite 用户表
     with get_db_cursor() as cursor:
         cursor.execute("SELECT id FROM users WHERE card_number = %s", (clean_card,))
         if cursor.fetchone() is not None:
@@ -296,16 +297,6 @@ def register_customer(payload: RegisterRequest) -> Dict[str, Any]:
             (clean_card, clean_name, hash_password(payload.password), init_balance, payload.phone.strip(), now_text, now_text),
         )
         new_user_id: int = cursor.lastrowid
-        if init_balance > 0:
-            record_transaction(
-                cursor,
-                new_user_id,
-                "DEPOSIT",
-                init_balance,
-                init_balance,
-                "BANK-OPEN",
-                "网页自助开户初始存款",
-            )
 
     # 4. 同步写入密文凭证文件，保证登录解密校验通过
     credential_vault.upsert_credential(clean_card, payload.password, "customer", clean_name)
@@ -314,7 +305,7 @@ def register_customer(payload: RegisterRequest) -> Dict[str, Any]:
     seed_service.refresh_card_hash_index()
 
     return {
-        "message": f"开户注册成功！欢迎 {clean_name}，卡号 {clean_card} 已可直接登录。",
+        "message": f"开户注册成功！欢迎 {clean_name}（卡号 {clean_card}），初始余额 ¥0.00，如需存款请联系管理员办理。",
         "id": new_user_id,
         "card_number": clean_card,
     }

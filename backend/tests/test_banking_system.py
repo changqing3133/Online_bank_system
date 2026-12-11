@@ -307,12 +307,11 @@ class TestOnlineBankingIntegration(unittest.TestCase):
                     phone="13800138000",
                     password="password1",
                     confirm_password="password2",
-                    initial_balance=5000.0,
                 )
             )
         self.assertEqual(ctx.exception.status_code, 400)
 
-        # 正常注册并同步写入数据库、密文文件与哈希索引
+        # 正常注册并同步写入数据库、密文文件与哈希索引（自助开户初始余额必须为 0）
         reg_res = auth.register_customer(
             schemas.RegisterRequest(
                 card_number=new_card,
@@ -320,7 +319,6 @@ class TestOnlineBankingIntegration(unittest.TestCase):
                 phone="13800138000",
                 password="password1",
                 confirm_password="password1",
-                initial_balance=5000.0,
             )
         )
         self.assertEqual(reg_res["card_number"], new_card)
@@ -338,10 +336,16 @@ class TestOnlineBankingIntegration(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
-        # 注册后应可直接登录并查询到 5000 元初始余额
+        # 注册后应可直接登录，初始余额为 0，由管理员柜台存入 5000 后到账
         login_res = auth.login(schemas.LoginRequest(card_number=new_card, password="password1"))
         acc = customer.get_account(_auth_user(login_res["access_token"]))
-        self.assertAlmostEqual(acc["balance"], 5000.0, places=2)
+        self.assertAlmostEqual(acc["balance"], 0.0, places=2)
+        admin.adjust_customer_balance(
+            reg_res["id"],
+            schemas.AdminAdjustBalanceRequest(amount=5000.0, remark="管理员柜台存入"),
+        )
+        acc_after = customer.get_account(_auth_user(login_res["access_token"]))
+        self.assertAlmostEqual(acc_after["balance"], 5000.0, places=2)
 
 
 if __name__ == "__main__":

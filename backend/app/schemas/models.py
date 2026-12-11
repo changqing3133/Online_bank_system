@@ -30,8 +30,6 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=6, max_length=64, description="登录密码（至少6位）")
     # 二次确认密码，用于防误输校验
     confirm_password: str = Field(..., min_length=6, max_length=64, description="确认登录密码")
-    # 开户初始存入金额（元）
-    initial_balance: float = Field(default=10000.0, ge=0, le=10000000.0, description="开户初始存款（元）")
 
 
 class ChangePasswordRequest(BaseModel):
