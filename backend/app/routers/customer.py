@@ -220,20 +220,35 @@ def get_forecast(
             (user["id"],),
         )
         fixed_rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
-        # 理财持仓（按预期年化收益率估算计提）
+        # 理财持仓（含实时浮动收益与预期年化收益率）
         cursor.execute(
-            "SELECT p.name, h.amount, p.expected_return_rate FROM wealth_holdings h "
-            "JOIN wealth_products p ON h.product_id = p.id WHERE h.user_id = %s AND h.amount > 0",
+            "SELECT h.id, p.name, h.amount, h.purchased_at, p.risk_level, p.expected_return_rate, p.lock_days "
+            "FROM wealth_holdings h JOIN wealth_products p ON h.product_id = p.id "
+            "WHERE h.user_id = %s AND h.amount > 0",
             (user["id"],),
         )
         wealth_rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
 
+    now_dt: datetime = datetime.now()
     positions: List[Dict[str, Any]] = [
         {"kind": "fixed", "name": f["plan_name"], "principal": f["principal"], "annual_rate": f["annual_rate"],
-         "term_months": f["term_months"], "maturity_date": f["maturity_date"]}
+         "term_months": f["term_months"], "maturity_date": f["maturity_date"], "current_profit": 0.0}
         for f in fixed_rows
     ] + [
-        {"kind": "wealth", "name": w["name"], "principal": w["amount"], "annual_rate": w["expected_return_rate"]}
+        {
+            "kind": "wealth",
+            "name": w["name"],
+            "principal": w["amount"],
+            "annual_rate": w["expected_return_rate"],
+            "current_profit": _estimate_wealth_profit(
+                float(w["amount"]),
+                float(w["expected_return_rate"]),
+                max(0, (now_dt - parse_dt(w["purchased_at"])).days),
+                w["risk_level"],
+                int(w["lock_days"]),
+                int(w["id"]) * 1000 + max(0, (now_dt - parse_dt(w["purchased_at"])).days),
+            ),
+        }
         for w in wealth_rows
     ]
 

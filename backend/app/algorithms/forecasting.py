@@ -406,6 +406,7 @@ def forecast_account_balance(
     scope = scope if scope in SCOPE_LABELS else "demand"
     positions = positions or []
     invested_principal: float = round(sum(float(p["principal"]) for p in positions), 2)
+    floating_profit: float = round(sum(float(p.get("current_profit", 0.0)) for p in positions), 2)
 
     # 1. 活期原始序列与剔除内部划转后的行为序列（两者日期对齐）
     demand_series: List[Tuple[str, float]] = _aggregate_daily_balances(transactions, current_balance)
@@ -437,7 +438,8 @@ def forecast_account_balance(
 
     # 4. 根据口径组装当前值、历史序列与预测值
     if scope == "total":
-        current_value: float = round(current_balance + invested_principal, 2)
+        # 总资产 = 活期余额 + 定期/理财本金 + 理财实时浮动盈亏（与账户总览完全一致）
+        current_value: float = round(current_balance + invested_principal + floating_profit, 2)
         # 历史行为序列整体平移，使末端与当前总资产对齐
         shift: float = current_value - behaviour_values[-1]
         history_points: List[Dict[str, Any]] = [
