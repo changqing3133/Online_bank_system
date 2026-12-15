@@ -86,21 +86,42 @@ def get_account(user: Dict[str, Any] = Depends(_require_customer)) -> Dict[str, 
             (user["id"],),
         )
         fixed_row: Dict[str, Any] = cursor.fetchone() or {"total": 0, "cnt": 0}
-        # 汇总理财持仓本金
+        # 查询持有中的理财明细，实时计算浮动收益并计入总资产
         cursor.execute(
-            "SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt FROM wealth_holdings "
-            "WHERE user_id = %s AND amount > 0",
+            """
+            SELECT h.id, h.amount, h.purchased_at, p.risk_level, p.expected_return_rate, p.lock_days
+            FROM wealth_holdings h JOIN wealth_products p ON h.product_id = p.id
+            WHERE h.user_id = %s AND h.amount > 0
+            """,
             (user["id"],),
         )
-        wealth_row: Dict[str, Any] = cursor.fetchone() or {"total": 0, "cnt": 0}
+        wealth_rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
         # 统计历史交易笔数
         cursor.execute("SELECT COUNT(*) AS cnt FROM transactions WHERE user_id = %s", (user["id"],))
         tx_row: Dict[str, Any] = cursor.fetchone() or {"cnt": 0}
 
-    # 各类资产金额
+    # 按持有天数汇总理财本金与实时估算浮动收益（与“我的持仓”页算法完全一致）
+    now_dt: datetime = datetime.now()
+    wealth_principal: float = 0.0
+    wealth_profit: float = 0.0
+    for item in wealth_rows:
+        held_days: int = max(0, (now_dt - parse_dt(item["purchased_at"])).days)
+        wealth_principal += float(item["amount"])
+        wealth_profit += _estimate_wealth_profit(
+            float(item["amount"]),
+            float(item["expected_return_rate"]),
+            held_days,
+            item["risk_level"],
+            int(item["lock_days"]),
+            int(item["id"]) * 1000 + held_days,
+        )
+
+    # 各类资产金额（总资产计入理财实时浮动盈亏）
     demand_balance: float = round_money(user["balance"])
     fixed_total: float = round_money(fixed_row["total"])
-    wealth_total: float = round_money(wealth_row["total"])
+    wealth_principal = round_money(wealth_principal)
+    wealth_profit = round_money(wealth_profit)
+    wealth_total: float = round_money(max(0.0, wealth_principal + wealth_profit))
     return {
         "card_number": user["card_number"],
         "username": user["username"],
@@ -109,8 +130,10 @@ def get_account(user: Dict[str, Any] = Depends(_require_customer)) -> Dict[str, 
         "balance": demand_balance,
         "fixed_total": fixed_total,
         "fixed_count": int(fixed_row["cnt"]),
+        "wealth_principal": wealth_principal,
+        "wealth_profit": wealth_profit,
         "wealth_total": wealth_total,
-        "wealth_count": int(wealth_row["cnt"]),
+        "wealth_count": len(wealth_rows),
         "total_assets": round_money(demand_balance + fixed_total + wealth_total),
         "transaction_count": int(tx_row["cnt"]),
     }

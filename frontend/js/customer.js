@@ -27,8 +27,8 @@ const CustomerPages = {
           <div class="stat-sub">可用于转账、定期、理财</div></div>
         <div class="card"><div class="stat-label">定期存款</div><div class="stat-value">${formatMoney(acc.fixed_total)}</div>
           <div class="stat-sub">持有 ${acc.fixed_count} 笔存单</div></div>
-        <div class="card"><div class="stat-label">理财持仓</div><div class="stat-value">${formatMoney(acc.wealth_total)}</div>
-          <div class="stat-sub">持有 ${acc.wealth_count} 款产品</div></div>
+        <div class="card"><div class="stat-label">理财持仓（含浮动收益）</div><div class="stat-value">${formatMoney(acc.wealth_total)}</div>
+          <div class="stat-sub">持有 ${acc.wealth_count} 款 ｜ 浮动收益 <span class="${acc.wealth_profit >= 0 ? "text-up" : "text-down"}">${acc.wealth_profit >= 0 ? "+" : ""}${formatMoney(acc.wealth_profit)}</span></div></div>
       </div>
       <div class="grid grid-2">
         <div class="card"><h3>资产分布</h3><div id="asset-donut"></div></div>
