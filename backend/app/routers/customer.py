@@ -19,6 +19,7 @@ from app.core.database import get_db_cursor
 from app.core.security import get_current_user, verify_password
 from app.schemas.models import (
     FixedDepositCreateRequest,
+    FixedDepositRedeemRequest,
     TransferRequest,
     WealthBuyRequest,
     WealthRedeemRequest,
@@ -62,6 +63,25 @@ def _require_customer(current_user: Dict[str, Any] = Depends(get_current_user)) 
     if current_user["role"] != "customer":
         raise HTTPException(status_code=403, detail="该功能仅对储户开放。")
     return current_user
+
+
+def _verify_trade_password(cursor: Any, user: Dict[str, Any], plain_password: str) -> None:
+    """
+    资金变动前统一执行交易密码二次验证（密文文件解密比对 + 数据库 bcrypt 双重校验）。
+
+    Args:
+        cursor: 当前数据库事务游标。
+        user: 当前登录储户信息字典。
+        plain_password: 用户输入的交易密码明文。
+
+    Returns:
+        None（校验失败时抛出 HTTP 401 异常中止资金操作）。
+    """
+    cursor.execute("SELECT password_hash FROM users WHERE id = %s", (user["id"],))
+    pw_row: Dict[str, Any] = cursor.fetchone() or {}
+    _, vault_ok = credential_vault.verify_credential_from_file(user["card_number"], plain_password)
+    if not (vault_ok and verify_password(plain_password, pw_row.get("password_hash", ""))):
+        raise HTTPException(status_code=401, detail="交易密码错误，操作未执行。")
 
 
 # ======================================================================
@@ -139,49 +159,85 @@ def get_account(user: Dict[str, Any] = Depends(_require_customer)) -> Dict[str, 
     }
 
 
-@router.get("/transactions", summary="查询各类操作历史记录")
+@router.get("/transactions", summary="查询各类操作历史记录（支持按月份与收支统计）")
 def list_transactions(
     tx_type: Optional[str] = Query(default=None, description="按交易类型筛选"),
+    month: Optional[str] = Query(default=None, description="按月份筛选，格式 YYYY-MM"),
+    direction: Optional[str] = Query(default=None, description="收支方向：income(收入) / expense(支出)"),
     sort_by: str = Query(default="time", description="排序字段：time / amount"),
     order: str = Query(default="desc", description="排序方向：asc / desc"),
     limit: int = Query(default=100, ge=1, le=500, description="返回条数上限"),
     user: Dict[str, Any] = Depends(_require_customer),
 ) -> Dict[str, Any]:
     """
-    查询账户历史操作记录，使用自研稳定归并排序按时间或金额排序。
+    查询账户历史操作记录，支持按月份、收支方向与交易类型筛选，
+    使用自研稳定归并排序排序，并统计筛选期内的总收入、总支出与净收支。
 
     Args:
         tx_type: 交易类型筛选条件（可选）。
+        month: 月份筛选条件，格式 YYYY-MM（可选）。
+        direction: 收支方向筛选，income 表示流入，expense 表示流出（可选）。
         sort_by: 排序字段，time 表示按时间，amount 表示按金额绝对值。
         order: 排序方向。
         limit: 返回记录条数上限。
         user: 当前储户。
 
     Returns:
-        Dict[str, Any]: 包含记录列表与类型字典的结果。
+        Dict[str, Any]: 包含记录列表、可选月份、收支汇总统计与类型字典的结果。
     """
     with get_db_cursor() as cursor:
-        if tx_type:
-            cursor.execute(
-                "SELECT * FROM transactions WHERE user_id = %s AND tx_type = %s",
-                (user["id"], tx_type),
-            )
-        else:
-            cursor.execute("SELECT * FROM transactions WHERE user_id = %s", (user["id"],))
-        rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
+        cursor.execute("SELECT * FROM transactions WHERE user_id = %s", (user["id"],))
+        all_rows: List[Dict[str, Any]] = [normalize_row(r) for r in cursor.fetchall()]
+
+    # 提取该账户所有有流水的月份列表（降序，供前端月份下拉选择）
+    available_months: List[str] = sorted(
+        {str(r["created_at"])[:7] for r in all_rows if r.get("created_at")},
+        reverse=True,
+    )
+
+    # 依次应用月份、交易类型、收支方向筛选
+    filtered_rows: List[Dict[str, Any]] = all_rows
+    if month:
+        clean_month: str = month.strip()[:7]
+        filtered_rows = [r for r in filtered_rows if str(r["created_at"]).startswith(clean_month)]
+    if tx_type:
+        filtered_rows = [r for r in filtered_rows if r["tx_type"] == tx_type]
+    if direction == "income":
+        filtered_rows = [r for r in filtered_rows if float(r["amount"]) > 0]
+    elif direction == "expense":
+        filtered_rows = [r for r in filtered_rows if float(r["amount"]) < 0]
+
+    # 统计当前筛选期内的收入、支出与净收支汇总
+    total_income: float = round_money(sum(float(r["amount"]) for r in filtered_rows if float(r["amount"]) > 0))
+    total_expense: float = round_money(sum(-float(r["amount"]) for r in filtered_rows if float(r["amount"]) < 0))
+    income_count: int = sum(1 for r in filtered_rows if float(r["amount"]) > 0)
+    expense_count: int = sum(1 for r in filtered_rows if float(r["amount"]) < 0)
 
     # 使用归并排序（稳定）：按时间排序时以 (时间, id) 为键，按金额时以绝对值为键
     descending: bool = order.lower() != "asc"
     if sort_by == "amount":
-        sorted_rows = merge_sort(rows, key_func=lambda r: abs(r["amount"]), reverse=descending)
+        sorted_rows = merge_sort(filtered_rows, key_func=lambda r: abs(r["amount"]), reverse=descending)
     else:
-        sorted_rows = merge_sort(rows, key_func=lambda r: (r["created_at"], r["id"]), reverse=descending)
+        sorted_rows = merge_sort(filtered_rows, key_func=lambda r: (r["created_at"], r["id"]), reverse=descending)
 
     # 附加中文交易类型名称
     for item in sorted_rows:
         item["tx_type_label"] = TX_TYPE_LABELS.get(item["tx_type"], item["tx_type"])
 
-    return {"total": len(sorted_rows), "items": sorted_rows[:limit], "type_labels": TX_TYPE_LABELS}
+    return {
+        "total": len(sorted_rows),
+        "items": sorted_rows[:limit],
+        "type_labels": TX_TYPE_LABELS,
+        "available_months": available_months,
+        "summary": {
+            "month": month or "全部月份",
+            "total_income": total_income,
+            "total_expense": total_expense,
+            "net_flow": round_money(total_income - total_expense),
+            "income_count": income_count,
+            "expense_count": expense_count,
+        },
+    }
 
 
 @router.get("/forecast", summary="【选做1】历史余额预测分析")
@@ -323,6 +379,8 @@ def create_fixed_deposit(
     """
     amount: float = round_money(payload.amount)
     with get_db_cursor() as cursor:
+        # 涉及资金变动：校验交易密码
+        _verify_trade_password(cursor, user, payload.password)
         cursor.execute(
             "SELECT * FROM fixed_deposit_plans WHERE id = %s AND is_active = 1",
             (payload.plan_id,),
@@ -365,19 +423,26 @@ def create_fixed_deposit(
     }
 
 
-@router.post("/fixed/deposits/{deposit_id}/redeem", summary="定期转活期")
-def redeem_fixed_deposit(deposit_id: int, user: Dict[str, Any] = Depends(_require_customer)) -> Dict[str, Any]:
+@router.post("/fixed/deposits/{deposit_id}/redeem", summary="定期转活期（需验证交易密码）")
+def redeem_fixed_deposit(
+    deposit_id: int,
+    payload: FixedDepositRedeemRequest,
+    user: Dict[str, Any] = Depends(_require_customer),
+) -> Dict[str, Any]:
     """
-    将定期存单转回活期：到期按定期利率计息；未到期提前支取按活期利率计息。
+    将定期存单转回活期：需先校验交易密码；到期按定期利率计息；未到期提前支取按活期利率计息。
 
     Args:
         deposit_id: 定期存单 ID。
+        payload: 请求体（含交易密码）。
         user: 当前储户。
 
     Returns:
         Dict[str, Any]: 操作结果（本金、利息、最新余额）。
     """
     with get_db_cursor() as cursor:
+        # 涉及资金变动：校验交易密码
+        _verify_trade_password(cursor, user, payload.password)
         cursor.execute(
             "SELECT * FROM fixed_deposits WHERE id = %s AND user_id = %s",
             (deposit_id, user["id"]),
@@ -554,6 +619,8 @@ def buy_wealth_product(payload: WealthBuyRequest, user: Dict[str, Any] = Depends
     """
     amount: float = round_money(payload.amount)
     with get_db_cursor() as cursor:
+        # 涉及资金变动：校验交易密码
+        _verify_trade_password(cursor, user, payload.password)
         cursor.execute("SELECT * FROM wealth_products WHERE id = %s AND is_active = 1", (payload.product_id,))
         product: Optional[Dict[str, Any]] = cursor.fetchone()
         if product is None:
@@ -604,6 +671,8 @@ def redeem_wealth_product(
         Dict[str, Any]: 转出结果（本金、收益、最新余额）。
     """
     with get_db_cursor() as cursor:
+        # 涉及资金变动：校验交易密码
+        _verify_trade_password(cursor, user, payload.password)
         cursor.execute(
             """
             SELECT h.*, p.code, p.name, p.risk_level, p.expected_return_rate, p.lock_days

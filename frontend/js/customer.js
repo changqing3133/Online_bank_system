@@ -53,31 +53,56 @@ const CustomerPages = {
   },
 
   /**
-   * 交易明细页：按类型筛选，按时间/金额排序（后端归并排序）。
+   * 交易明细页：支持按月份、收支方向与类型筛选，统计月度收支汇总，按时间/金额归并排序。
    * @param {HTMLElement} page 页面容器
    */
   async transactions(page) {
-    page.innerHTML = `<div class="card">
-      <div class="toolbar">
-        <select id="tx-type"><option value="">全部类型</option></select>
-        <select id="tx-sort"><option value="time">按时间排序</option><option value="amount">按金额排序</option></select>
-        <select id="tx-order"><option value="desc">降序</option><option value="asc">升序</option></select>
-        <span class="muted">（排序由后端稳定归并排序算法完成）</span>
-      </div><div id="tx-table"></div></div>`;
+    page.innerHTML = `
+      <div id="tx-summary" class="grid grid-4" style="margin-bottom:16px"></div>
+      <div class="card">
+        <div class="toolbar">
+          <select id="tx-month"><option value="">全部月份</option></select>
+          <select id="tx-dir"><option value="">全部收支</option><option value="income">仅看收入</option><option value="expense">仅看支出</option></select>
+          <select id="tx-type"><option value="">全部类型</option></select>
+          <select id="tx-sort"><option value="time">按时间排序</option><option value="amount">按金额排序</option></select>
+          <select id="tx-order"><option value="desc">降序</option><option value="asc">升序</option></select>
+          <span class="muted">（排序由后端稳定归并排序算法完成）</span>
+        </div>
+        <div id="tx-table"></div>
+      </div>`;
     const load = async () => {
+      const monthVal = page.querySelector("#tx-month").value;
+      const dirVal = page.querySelector("#tx-dir").value;
+      const typeVal = page.querySelector("#tx-type").value;
       const params = new URLSearchParams({
-        tx_type: page.querySelector("#tx-type").value,
         sort_by: page.querySelector("#tx-sort").value,
         order: page.querySelector("#tx-order").value,
         limit: 300,
       });
-      if (!params.get("tx_type")) params.delete("tx_type");
+      if (monthVal) params.set("month", monthVal);
+      if (dirVal) params.set("direction", dirVal);
+      if (typeVal) params.set("tx_type", typeVal);
       const data = await apiRequest("/api/customer/transactions?" + params);
+      const monthSel = page.querySelector("#tx-month");
+      if (monthSel.options.length === 1 && data.available_months) {
+        data.available_months.forEach((m) => monthSel.add(new Option(m + " 月", m)));
+      }
       const typeSel = page.querySelector("#tx-type");
       if (typeSel.options.length === 1) {
         Object.entries(data.type_labels).forEach(([k, v]) => typeSel.add(new Option(v, k)));
       }
-      page.querySelector("#tx-table").innerHTML = `<p class="muted" style="margin-bottom:8px">共 ${data.total} 条记录</p>` + renderTxTable(data.items);
+      const s = data.summary || { month: "全部月份", total_income: 0, total_expense: 0, net_flow: 0, income_count: 0, expense_count: 0 };
+      const netCls = s.net_flow >= 0 ? "text-up" : "text-down";
+      page.querySelector("#tx-summary").innerHTML = `
+        <div class="card" style="margin-bottom:0"><div class="stat-label">${escapeHtml(s.month)}总收入</div>
+          <div class="stat-value text-up">+${formatMoney(s.total_income)}</div><div class="stat-sub">收入 ${s.income_count} 笔</div></div>
+        <div class="card" style="margin-bottom:0"><div class="stat-label">${escapeHtml(s.month)}总支出</div>
+          <div class="stat-value text-down">-${formatMoney(s.total_expense)}</div><div class="stat-sub">支出 ${s.expense_count} 笔</div></div>
+        <div class="card" style="margin-bottom:0"><div class="stat-label">${escapeHtml(s.month)}净收支</div>
+          <div class="stat-value ${netCls}">${s.net_flow >= 0 ? "+" : ""}${formatMoney(s.net_flow)}</div><div class="stat-sub">收入减支出</div></div>
+        <div class="card" style="margin-bottom:0"><div class="stat-label">筛选记录数</div>
+          <div class="stat-value">${data.total} 笔</div><div class="stat-sub">支持按月导出核对</div></div>`;
+      page.querySelector("#tx-table").innerHTML = renderTxTable(data.items);
     };
     page.querySelectorAll("select").forEach((s) => (s.onchange = load));
     await load();
@@ -161,9 +186,12 @@ const CustomerPages = {
         openModal("活期转定期 - " + plan.name, `
           <div class="form"><p class="muted" style="margin-bottom:12px">年化 ${formatRate(plan.annual_rate)}，可用活期 ${formatMoney(acc.balance)}</p>
           <label>存入金额（元）<input id="fd-amount" type="number" min="${plan.min_amount}" step="0.01" placeholder="不低于 ${plan.min_amount}"/></label>
-          <p id="fd-preview" class="muted"></p></div>`, async (body) => {
+          <p id="fd-preview" class="muted" style="margin-bottom:10px"></p>
+          <label>交易密码<input id="fd-password" type="password" placeholder="请输入登录密码确认交易" required/></label></div>`, async (body) => {
           const amount = Number(fieldValue(body, "fd-amount"));
-          const r = await apiRequest("/api/customer/fixed/deposits", { method: "POST", body: { plan_id: plan.id, amount } });
+          const password = fieldValue(body, "fd-password");
+          if (!password) { showToast("请输入交易密码", "error"); return false; }
+          const r = await apiRequest("/api/customer/fixed/deposits", { method: "POST", body: { plan_id: plan.id, amount, password } });
           showToast(r.message, "success");
           App.navigate("fixedDeposits");
         });
@@ -199,8 +227,11 @@ const CustomerPages = {
         const tip = d.is_matured
           ? `存单已到期，将按定期利率结息 <b>${formatMoney(d.expected_interest)}</b>。`
           : `存单尚未到期（已持有 ${d.held_days} 天），<b style="color:#e5484d">提前支取将按活期利率 0.35% 计息</b>，可得利息约 <b>${formatMoney(d.early_interest)}</b>，损失定期利息约 ${formatMoney(d.expected_interest - d.early_interest)}。`;
-        openModal("定期转活期确认", `<p style="line-height:1.8">${tip}</p>`, async () => {
-          const r = await apiRequest(`/api/customer/fixed/deposits/${d.id}/redeem`, { method: "POST" });
+        openModal("定期转活期确认", `<div class="form"><p style="line-height:1.8;margin-bottom:12px">${tip}</p>
+          <label>交易密码<input id="fdr-password" type="password" placeholder="请输入登录密码确认转出" required/></label></div>`, async (body) => {
+          const password = fieldValue(body, "fdr-password");
+          if (!password) { showToast("请输入交易密码", "error"); return false; }
+          const r = await apiRequest(`/api/customer/fixed/deposits/${d.id}/redeem`, { method: "POST", body: { password } });
           showToast(r.message, "success");
           App.navigate("fixedDeposits");
         }, "确认转出");
@@ -276,10 +307,13 @@ const CustomerPages = {
         const h = list.find((x) => x.product_id == btn.dataset.redeem);
         openModal("理财转出 - " + h.name, `<div class="form">
           <p class="muted" style="margin-bottom:12px">持有本金 ${formatMoney(h.amount)}，估算收益 ${formatMoney(h.estimated_profit)}${h.held_days < h.lock_days ? "，<b style='color:#e5484d'>未满建议持有期，收益将打五折</b>" : ""}</p>
-          <label>转出金额（留空则全额转出）<input id="wr-amount" type="number" step="0.01" max="${h.amount}" placeholder="最多 ${h.amount}"/></label></div>`,
+          <label>转出金额（留空则全额转出）<input id="wr-amount" type="number" step="0.01" max="${h.amount}" placeholder="最多 ${h.amount}"/></label>
+          <label>交易密码<input id="wr-password" type="password" placeholder="请输入登录密码确认转出" required/></label></div>`,
           async (body) => {
             const v = fieldValue(body, "wr-amount");
-            const r = await apiRequest("/api/customer/wealth/redeem", { method: "POST", body: { product_id: h.product_id, amount: v ? Number(v) : null } });
+            const password = fieldValue(body, "wr-password");
+            if (!password) { showToast("请输入交易密码", "error"); return false; }
+            const r = await apiRequest("/api/customer/wealth/redeem", { method: "POST", body: { product_id: h.product_id, amount: v ? Number(v) : null, password } });
             showToast(r.message, "success");
             App.navigate("wealthHoldings");
           }, "确认转出");
@@ -378,10 +412,13 @@ function openBuyModal(p) {
   const riskWarn = p.risk_level === "HIGH" ? '<p class="verify-box verify-bad">⚠ 高风险产品净值波动较大，可能出现本金亏损，请审慎投资。</p>' : "";
   openModal("购买理财 - " + p.name, `<div class="form">
     <p style="margin-bottom:12px"><span class="tag tag-${p.risk_level}">${p.risk_label}</span> 预期年化 <b>${formatRate(p.expected_return_rate)}</b> ｜ ${formatMoney(p.min_purchase)} 起购</p>
-    ${riskWarn}<label>购买金额（元）<input id="wb-amount" type="number" step="0.01" min="${p.min_purchase}"/></label></div>`,
+    ${riskWarn}<label>购买金额（元）<input id="wb-amount" type="number" step="0.01" min="${p.min_purchase}"/></label>
+    <label>交易密码<input id="wb-password" type="password" placeholder="请输入登录密码确认购买" required/></label></div>`,
     async (body) => {
       const amount = Number(fieldValue(body, "wb-amount"));
-      const r = await apiRequest("/api/customer/wealth/buy", { method: "POST", body: { product_id: p.id, amount } });
+      const password = fieldValue(body, "wb-password");
+      if (!password) { showToast("请输入交易密码", "error"); return false; }
+      const r = await apiRequest("/api/customer/wealth/buy", { method: "POST", body: { product_id: p.id, amount, password } });
       showToast(r.message, "success");
       App.navigate("wealthHoldings");
     }, "确认购买");

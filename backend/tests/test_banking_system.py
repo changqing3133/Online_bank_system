@@ -247,31 +247,60 @@ class TestOnlineBankingIntegration(unittest.TestCase):
         """验证定活期互转、四类风险理财买卖与行内转账业务。"""
         tok = auth.login(schemas.LoginRequest(card_number="622202000001", password="123456"))["access_token"]
 
-        # 1. 定活期互转：检查半年/一年/三年/五年 4 档产品
+        # 1. 定活期互转：检查半年/一年/三年/五年 4 档产品 + 交易密码验证
         plans = customer.list_fixed_plans(_auth_user(tok))
         self.assertEqual([p["term_months"] for p in plans], [6, 12, 36, 60])
+        with self.assertRaises(HTTPException) as ctx:
+            customer.create_fixed_deposit(
+                schemas.FixedDepositCreateRequest(plan_id=plans[1]["id"], amount=2000.0, password="wrongpw"),
+                _auth_user(tok),
+            )
+        self.assertEqual(ctx.exception.status_code, 401)
         dep_res = customer.create_fixed_deposit(
-            schemas.FixedDepositCreateRequest(plan_id=plans[1]["id"], amount=2000.0),
+            schemas.FixedDepositCreateRequest(plan_id=plans[1]["id"], amount=2000.0, password="123456"),
             _auth_user(tok),
         )
-        redeem_res = customer.redeem_fixed_deposit(dep_res["deposit_id"], _auth_user(tok))
+        redeem_res = customer.redeem_fixed_deposit(
+            dep_res["deposit_id"],
+            schemas.FixedDepositRedeemRequest(password="123456"),
+            _auth_user(tok),
+        )
         self.assertEqual(redeem_res["principal"], 2000.0)
 
-        # 2. 理财产品：覆盖保本收益、低风险、中风险、高风险四类
+        # 2. 理财产品：覆盖保本收益、低风险、中风险、高风险四类 + 交易密码验证
         all_products = customer.list_wealth_products(risk_level=None, sort_by="rate", order="desc", user=_auth_user(tok))
         risk_set = {p["risk_level"] for p in all_products["items"]}
         self.assertEqual(risk_set, {"PRINCIPAL_PROTECTED", "LOW", "MEDIUM", "HIGH"})
 
         target_prod = all_products["items"][0]
+        with self.assertRaises(HTTPException) as ctx:
+            customer.buy_wealth_product(
+                schemas.WealthBuyRequest(product_id=target_prod["id"], amount=target_prod["min_purchase"], password="wrongpw"),
+                _auth_user(tok),
+            )
+        self.assertEqual(ctx.exception.status_code, 401)
         customer.buy_wealth_product(
-            schemas.WealthBuyRequest(product_id=target_prod["id"], amount=target_prod["min_purchase"]),
+            schemas.WealthBuyRequest(product_id=target_prod["id"], amount=target_prod["min_purchase"], password="123456"),
             _auth_user(tok),
         )
         w_redeem = customer.redeem_wealth_product(
-            schemas.WealthRedeemRequest(product_id=target_prod["id"], amount=None),
+            schemas.WealthRedeemRequest(product_id=target_prod["id"], amount=None, password="123456"),
             _auth_user(tok),
         )
         self.assertEqual(w_redeem["principal"], target_prod["min_purchase"])
+
+        # 3. 交易历史按月份与收支方向查询 + 月度收支汇总统计
+        tx_all = customer.list_transactions(
+            tx_type=None, month=None, direction=None, sort_by="time", order="desc", limit=100, user=_auth_user(tok)
+        )
+        self.assertGreater(len(tx_all["available_months"]), 0)
+        cur_month = tx_all["available_months"][0]
+        tx_month_exp = customer.list_transactions(
+            tx_type=None, month=cur_month, direction="expense", sort_by="time", order="desc", limit=100, user=_auth_user(tok)
+        )
+        self.assertTrue(all(item["amount"] < 0 for item in tx_month_exp["items"]))
+        self.assertGreater(tx_month_exp["summary"]["total_expense"], 0)
+        self.assertEqual(tx_month_exp["summary"]["total_income"], 0.0)
 
         # 3. 转账：正常转账 + 不能转给自己 + 余额不变性校验
         before_acc = customer.get_account(_auth_user(tok))

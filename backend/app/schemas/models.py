@@ -48,6 +48,15 @@ class FixedDepositCreateRequest(BaseModel):
     plan_id: int = Field(..., gt=0, description="定期存款方案ID")
     # 拟转入定期的本金金额（元）
     amount: float = Field(..., gt=0, description="存入本金（元）")
+    # 交易密码（涉及资金变动前二次验证身份）
+    password: str = Field(..., min_length=4, max_length=64, description="交易密码（登录密码）")
+
+
+class FixedDepositRedeemRequest(BaseModel):
+    """定期转活期（提前支取/到期赎回）请求模型。"""
+
+    # 交易密码（涉及资金变动前二次验证身份）
+    password: str = Field(..., min_length=4, max_length=64, description="交易密码（登录密码）")
 
 
 class WealthBuyRequest(BaseModel):
@@ -57,6 +66,8 @@ class WealthBuyRequest(BaseModel):
     product_id: int = Field(..., gt=0, description="理财产品ID")
     # 购买金额（元）
     amount: float = Field(..., gt=0, description="购买金额（元）")
+    # 交易密码（涉及资金变动前二次验证身份）
+    password: str = Field(..., min_length=4, max_length=64, description="交易密码（登录密码）")
 
 
 class WealthRedeemRequest(BaseModel):
@@ -66,6 +77,8 @@ class WealthRedeemRequest(BaseModel):
     product_id: int = Field(..., gt=0, description="理财产品ID")
     # 转出金额（元）；若传 None 则表示全额转出
     amount: Optional[float] = Field(default=None, gt=0, description="转出金额（留空则全额转出）")
+    # 交易密码（涉及资金变动前二次验证身份）
+    password: str = Field(..., min_length=4, max_length=64, description="交易密码（登录密码）")
 
 
 class TransferRequest(BaseModel):
